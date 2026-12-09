@@ -124,19 +124,24 @@ void ComputeGeom(HWND hwnd) {
     g.cellB = {g.cellA.right, g.panel.top, g.cellA.right + bW, g.panel.bottom};
     g.cellC = {g.cellB.right, g.panel.top, g.panel.right, g.panel.bottom};
 
-    int cw = (g.cellC.right - g.cellC.left) / 5;
+    int cw = (g.cellC.right - g.cellC.left) / 4;
     int rh = (g.cellC.bottom - g.cellC.top) / 2;
     for (int r = 0; r < 2; ++r) {
-        for (int c = 0; c < 5; ++c) {
+        for (int c = 0; c < 4; ++c) {
             g.grid[r][c] = {g.cellC.left + c * cw, g.cellC.top + r * rh,
                             g.cellC.left + (c + 1) * cw, g.cellC.top + (r + 1) * rh};
         }
     }
-    // 第二行最后一格横跨两列
-    g.grid[1][3].right = g.cellC.right;
-    g.grid[0][4].right = g.cellC.right;
-    g.btnSettings = g.grid[0][3];
-    g.btnTotal = g.grid[0][4];
+    // 设置 / 总计：同一格内并排两个按钮
+    {
+        const RECT& area = g.grid[0][3];
+        int gap = (int)lround(6 * g.s);
+        int bw = (area.right - area.left - 3 * gap) / 2;
+        int bh = std::min<int>((int)lround(32 * g.s), (int)(area.bottom - area.top) - (int)lround(10 * g.s));
+        int cy = (area.top + area.bottom) / 2;
+        g.btnSettings = {area.left + gap, cy - bh / 2, area.left + gap + bw, cy + bh / 2};
+        g.btnTotal = {area.right - gap - bw, cy - bh / 2, area.right - gap, cy + bh / 2};
+    }
 
     int kbTop = g.panel.bottom + g.gapPanel;
     g.kb = {g.pad, kbTop, g.pad + kbl::Cols * g.key + (kbl::Cols - 1) * g.gap,
@@ -190,15 +195,10 @@ void DrawValueCell(HDC dc, const RECT& r, const std::wstring& label, const std::
 }
 
 void DrawPanelButton(HDC dc, const RECT& r, const wchar_t* text, bool hover) {
-    int bw = std::min<int>((int)lround(96 * g_geom.s), (int)(r.right - r.left) - (int)lround(16 * g_geom.s));
-    int bh = std::min<int>((int)lround(32 * g_geom.s), (int)(r.bottom - r.top) - (int)lround(10 * g_geom.s));
-    int cx = (r.left + r.right) / 2;
-    int cy = (r.top + r.bottom) / 2;
-    RECT inner = {cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2};
-    FillRectC(dc, inner, hover ? theme::Mix(theme::Bg, theme::Primary, 0.85)
-                               : theme::Mix(theme::Bg, theme::Primary, 0.45));
-    FrameRectC(dc, inner, hover ? theme::Text : theme::Border, 1);
-    DrawTextC(dc, text, inner, g_fonts.stat, hover ? theme::Text : theme::TextDim,
+    FillRectC(dc, r, hover ? theme::Mix(theme::Bg, theme::Primary, 0.85)
+                           : theme::Mix(theme::Bg, theme::Primary, 0.45));
+    FrameRectC(dc, r, hover ? theme::Text : theme::Border, 1);
+    DrawTextC(dc, text, r, g_fonts.stat, hover ? theme::Text : theme::TextDim,
               DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 }
 
@@ -264,8 +264,8 @@ void PaintPanel(HDC dc) {
 
     // 网格分隔线
     COLORREF div = theme::Mix(theme::PanelBg, theme::Border, 0.30);
-    for (int cc = 1; cc < 5; ++cc) {
-        int x = g.cellC.left + cc * ((g.cellC.right - g.cellC.left) / 5);
+    for (int cc = 1; cc < 4; ++cc) {
+        int x = g.cellC.left + cc * ((g.cellC.right - g.cellC.left) / 4);
         VLineC(dc, g.panel.top + (int)lround(18 * g.s), g.panel.bottom - (int)lround(18 * g.s), x,
                div);
     }
@@ -652,7 +652,10 @@ void ShowWindow_(bool show) {
         // 需求：每次打开都回到第一页（总计）
         g_page = 0;
         UpdateViewDay();
-        ShowWindow(g_hwnd, SW_SHOW);
+        if (IsIconic(g_hwnd))
+            ShowWindow(g_hwnd, SW_RESTORE);
+        else
+            ShowWindow(g_hwnd, SW_SHOW);
         ApplyDarkFrame(g_hwnd);
         SetForegroundWindow(g_hwnd);
         Repaint();

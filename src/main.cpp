@@ -17,6 +17,7 @@ HWND  g_main = nullptr;
 HICON g_iconBig = nullptr;
 HICON g_iconSmall = nullptr;
 bool  g_trayAdded = false;
+bool  g_pendingClick = false; // 托盘单击等待双击判定
 bool  g_autostart = false;
 UINT  g_msgTaskbarCreated = 0;
 HANDLE g_mutex = nullptr;
@@ -203,14 +204,36 @@ static LRESULT CALLBACK FrameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         }
         case WM_APP_TRAY: {
             UINT evt = LOWORD(lParam);
-            if (evt == WM_LBUTTONUP || evt == NIN_SELECT || evt == NIN_KEYSELECT) {
-                app::ToggleMainWindow();
-            } else if (evt == WM_RBUTTONUP || evt == WM_CONTEXTMENU) {
-                ShowTrayMenu();
+            switch (evt) {
+                case NIN_SELECT:
+                case NIN_KEYSELECT:
+                case WM_LBUTTONUP:
+                    // 等一个双击时间再决定：是单击（切换）还是双击（打开）
+                    g_pendingClick = true;
+                    SetTimer(hwnd, 4, GetDoubleClickTime(), nullptr);
+                    return 0;
+                case WM_LBUTTONDBLCLK:
+                    KillTimer(hwnd, 4);
+                    g_pendingClick = false;
+                    app::ShowMainWindow();
+                    return 0;
+                case WM_RBUTTONUP:
+                case WM_CONTEXTMENU:
+                    ShowTrayMenu();
+                    return 0;
+                default:
+                    return 0;
             }
-            return 0;
         }
         case WM_TIMER:
+            if (wParam == 4) {
+                KillTimer(hwnd, 4);
+                if (g_pendingClick) {
+                    g_pendingClick = false;
+                    app::ToggleMainWindow();
+                }
+                return 0;
+            }
             if (wParam == 2) {
                 store::OnTimer();
                 static int tipTick = 0;
