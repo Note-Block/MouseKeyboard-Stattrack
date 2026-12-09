@@ -2,7 +2,7 @@
 
 Windows 键盘 / 鼠标 / 数位板 使用统计工具。C++ / Win32 原生实现，单文件 exe，且无运行时依赖。建议以管理员权限运行。
 
-> 此项目参考了**telppa**的**KMCounter**项目并以C++实现。仓库地址：https://github.com/telppa/KMCounter
+> 此项目参考了**telppa**的**KMCounter**项目并以C++重新实现。仓库地址：https://github.com/telppa/KMCounter
 
 ## 功能
 
