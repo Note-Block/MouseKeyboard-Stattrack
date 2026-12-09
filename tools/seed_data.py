@@ -13,7 +13,7 @@ import sys
 from datetime import date, timedelta
 
 MAGIC = b"MKST"
-VERSION = 1
+VERSION = 2
 
 # 常用键：扫描码
 KEY_SC = {

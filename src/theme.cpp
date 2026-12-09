@@ -21,12 +21,13 @@ void CreateFonts(Fonts& f, int dpi) {
     f.cell = MakeFont(dpi, 11, true, ui);
     f.cellBig = MakeFont(dpi, 20, true, ui);
     f.cellSm = MakeFont(dpi, 8, false, ui);
+    f.cellXs = MakeFont(dpi, 7, false, ui);
     f.tiny = MakeFont(dpi, 9, false, ui);
 }
 
 void DestroyFonts(Fonts& f) {
     HFONT* all[] = {&f.title, &f.big, &f.stat, &f.label, &f.body, &f.key,
-                    &f.keySm, &f.keyCount, &f.cell, &f.cellBig, &f.cellSm, &f.tiny};
+                    &f.keySm, &f.keyCount, &f.cell, &f.cellBig, &f.cellSm, &f.cellXs, &f.tiny};
     for (HFONT* p : all) {
         if (*p) {
             DeleteObject(*p);

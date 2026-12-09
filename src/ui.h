@@ -12,6 +12,7 @@ void   Relayout();
 void   OnDayRollover();
 uint32_t CurrentDayKey();
 int    CurrentPage();
-void   ShowWindow_(bool show);
 HWND   Window();
+RECT   DateButtonScreenRect(); // 左上角日期按钮下沿的屏幕坐标（用于日历下拉定位）
+void   ShowWindow_(bool show);
 } // namespace ui

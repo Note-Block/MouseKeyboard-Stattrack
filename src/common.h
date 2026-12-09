@@ -18,6 +18,8 @@
 #include <shellapi.h>
 #include <commctrl.h>
 
+#include "resource.h"   // 资源 ID（编译时 /I res）
+
 #include <algorithm>
 #include <array>
 #include <atomic>

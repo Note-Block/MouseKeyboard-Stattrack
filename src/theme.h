@@ -43,6 +43,7 @@ struct Fonts {
     HFONT cell = nullptr;    // 日历单元格数字（年列表）
     HFONT cellBig = nullptr; // 日历正方形格子的大数字
     HFONT cellSm = nullptr;  // 日历单元格统计
+    HFONT cellXs = nullptr;  // 日视图小格的统计
     HFONT tiny = nullptr;    // 其它小字
 };
 

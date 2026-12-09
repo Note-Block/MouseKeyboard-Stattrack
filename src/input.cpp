@@ -173,6 +173,10 @@ LRESULT CALLBACK LLKeyboard(int nCode, WPARAM wParam, LPARAM lParam) {
         bool injected = (ks->flags & LLKHF_INJECTED) != 0;
         if (!injected) {
             int id = (int)(ks->scanCode & 0xFF) | ((ks->flags & LLKHF_EXTENDED) ? 0x100 : 0);
+            // NumLock / Pause / PrintScreen 的扫描码有歧义，按虚拟键兜底
+            if (ks->vkCode == VK_PAUSE) id = 0x45;
+            else if (ks->vkCode == VK_NUMLOCK) id = 0x145;
+            else if (ks->vkCode == VK_SNAPSHOT) id = 0x137;
             if (id > 0 && id < KEY_SLOTS) {
                 bool down = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
                 bool up = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);

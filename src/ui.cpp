@@ -26,7 +26,9 @@ struct Geom {
     int W = 1400, H = 620;
     RECT panel = {};
     RECT date = {};
-    RECT stats = {};
+    RECT cellA = {}, cellB = {}, cellC = {};
+    RECT grid[2][5] = {};
+    RECT btnSettings = {}, btnTotal = {};
     RECT kb = {};
     std::vector<RECT> keys;
 };
@@ -34,17 +36,19 @@ struct Geom {
 HWND   g_hwnd = nullptr;
 Fonts  g_fonts;
 Geom   g_geom;
-int    g_page = 0;   // 0=总计, 1=今天, 2=昨天 ...
+int    g_page = 0;      // 0=总计, 1=今天, 2=昨天 ...
 uint32_t g_viewDay = 0; // 0=总计
+int    g_hover = 0;     // 1=设置 2=总计 3=日期
 
-// 翻页加速状态
+// 翻页：长按加速 + 连点分级
 struct NavState {
-    std::vector<uint64_t> presses; // 最近的离散按键时刻
-    uint64_t rateStart = 0;        // 达到 6 次/秒 的起始时刻
+    uint64_t lastPress = 0;
+    int      chain = 0;
+    int      lastDir = 0;
     bool     holding = false;
     uint64_t holdStart = 0;
-    uint64_t lastAuto = 0;
     int      holdDir = 0;
+    int      holdPages = 0;
 } g_nav;
 
 int MaxPage() {
@@ -67,6 +71,16 @@ int KeyCountMax(const Counts& c) {
     return mx;
 }
 
+std::wstring FmtWan(uint64_t v) {
+    if (v < 10000) return L"";
+    return FmtDouble((double)v / 10000.0, 2) + L"W";
+}
+
+std::wstring FmtKm(double meters) {
+    if (meters < 1000.0) return L"";
+    return FmtDouble(meters / 1000.0, 2) + L"KM";
+}
+
 // ---------------- 布局 ----------------
 void ComputeGeom(HWND hwnd) {
     Geom g;
@@ -75,7 +89,7 @@ void ComputeGeom(HWND hwnd) {
     g.dpi = (int)dpi;
     g.s = dpi / 96.0;
     g.pad = (int)lround(18 * g.s);
-    g.panelH = (int)lround(104 * g.s);
+    g.panelH = (int)lround(120 * g.s);
     g.gapPanel = (int)lround(12 * g.s);
 
     HMONITOR mon = MonitorFromWindow(hwnd ? hwnd : GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
@@ -100,10 +114,30 @@ void ComputeGeom(HWND hwnd) {
     g.H = 2 * g.pad + g.panelH + g.gapPanel + kbl::Rows * g.key + (kbl::Rows - 1) * g.gap;
 
     g.panel = {g.pad, g.pad, g.W - g.pad, g.pad + g.panelH};
-    int dateW = (int)lround(236 * g.s);
+    int dateW = (int)lround(232 * g.s);
     g.date = {g.panel.left + 2, g.panel.top + 2, g.panel.left + dateW, g.panel.bottom - 2};
-    g.stats = {g.date.right + (int)lround(20 * g.s), g.panel.top + 2, g.panel.right - 2,
-               g.panel.bottom - 2};
+
+    int panelW = g.panel.right - g.panel.left - dateW;
+    int aW = (int)lround(panelW * 0.17);
+    int bW = (int)lround(panelW * 0.21);
+    g.cellA = {g.date.right, g.panel.top, g.date.right + aW, g.panel.bottom};
+    g.cellB = {g.cellA.right, g.panel.top, g.cellA.right + bW, g.panel.bottom};
+    g.cellC = {g.cellB.right, g.panel.top, g.panel.right, g.panel.bottom};
+
+    int cw = (g.cellC.right - g.cellC.left) / 5;
+    int rh = (g.cellC.bottom - g.cellC.top) / 2;
+    for (int r = 0; r < 2; ++r) {
+        for (int c = 0; c < 5; ++c) {
+            g.grid[r][c] = {g.cellC.left + c * cw, g.cellC.top + r * rh,
+                            g.cellC.left + (c + 1) * cw, g.cellC.top + (r + 1) * rh};
+        }
+    }
+    // 第二行最后一格横跨两列
+    g.grid[1][3].right = g.cellC.right;
+    g.grid[0][4].right = g.cellC.right;
+    g.btnSettings = g.grid[0][3];
+    g.btnTotal = g.grid[0][4];
+
     int kbTop = g.panel.bottom + g.gapPanel;
     g.kb = {g.pad, kbTop, g.pad + kbl::Cols * g.key + (kbl::Cols - 1) * g.gap,
             kbTop + kbl::Rows * g.key + (kbl::Rows - 1) * g.gap};
@@ -131,16 +165,41 @@ void ApplyWindowSize(HWND hwnd) {
 }
 
 // ---------------- 绘制 ----------------
-void DrawChip(HDC dc, const RECT& r, const std::wstring& label, const std::wstring& value,
-              COLORREF valueColor = theme::Text) {
+void DrawValueCell(HDC dc, const RECT& r, const std::wstring& label, const std::wstring& value,
+                   const std::wstring& sub, HFONT valueFont) {
     int h = r.bottom - r.top;
-    int labelH = (int)lround(18 * g_geom.s);
-    int valueH = (int)lround(26 * g_geom.s);
-    int top = r.top + (h - (labelH + valueH)) / 2;
-    RECT lr = {r.left, top, r.right, top + labelH};
+    bool big = h >= (int)lround(84 * g_geom.s);
+    int labelH = (int)lround((big ? 18 : 14) * g_geom.s);
+    int valueH = (int)lround((big ? 34 : 24) * g_geom.s);
+    int subH = (int)lround((big ? 18 : 14) * g_geom.s); // 始终预留，保证同一行数值对齐
+    int top = r.top + (h - (labelH + valueH + subH)) / 2;
+    int left = r.left + (int)lround(12 * g_geom.s);
+    int right = r.right - (int)lround(6 * g_geom.s);
+
+    RECT lr = {left, top, right, top + labelH};
     DrawTextLeft(dc, label, lr, g_fonts.label, theme::TextDim);
-    RECT vr = {r.left, top + labelH - (int)lround(2 * g_geom.s), r.right, top + labelH + valueH};
-    DrawTextLeft(dc, value, vr, g_fonts.stat, valueColor);
+
+    RECT vr = {left, lr.bottom, right, lr.bottom + valueH};
+    DrawTextLeft(dc, value, vr, valueFont, theme::Text,
+                 DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+
+    if (!sub.empty()) {
+        RECT sr = {left, vr.bottom, right, vr.bottom + subH};
+        DrawTextLeft(dc, sub, sr, g_fonts.tiny, theme::TextFaint);
+    }
+}
+
+void DrawPanelButton(HDC dc, const RECT& r, const wchar_t* text, bool hover) {
+    int bw = std::min<int>((int)lround(96 * g_geom.s), (int)(r.right - r.left) - (int)lround(16 * g_geom.s));
+    int bh = std::min<int>((int)lround(32 * g_geom.s), (int)(r.bottom - r.top) - (int)lround(10 * g_geom.s));
+    int cx = (r.left + r.right) / 2;
+    int cy = (r.top + r.bottom) / 2;
+    RECT inner = {cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2};
+    FillRectC(dc, inner, hover ? theme::Mix(theme::Bg, theme::Primary, 0.85)
+                               : theme::Mix(theme::Bg, theme::Primary, 0.45));
+    FrameRectC(dc, inner, hover ? theme::Text : theme::Border, 1);
+    DrawTextC(dc, text, inner, g_fonts.stat, hover ? theme::Text : theme::TextDim,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 }
 
 void PaintPanel(HDC dc) {
@@ -153,9 +212,9 @@ void PaintPanel(HDC dc) {
 
     // ----- 左上角：总计 / 日期 -----
     std::wstring title = g_viewDay == 0 ? L"总计" : FmtDate(g_viewDay);
-    RECT tr = {g.date.left + (int)lround(14 * g.s), g.date.top + (int)lround(10 * g.s),
-               g.date.right, g.date.top + (int)lround(52 * g.s)};
-    DrawTextLeft(dc, title, tr, g_fonts.title, theme::Text);
+    RECT tr = {g.date.left + (int)lround(14 * g.s), g.date.top + (int)lround(8 * g.s), g.date.right,
+               g.date.top + (int)lround(50 * g.s)};
+    DrawTextLeft(dc, title, tr, g_fonts.title, g_hover == 3 ? theme::Hot : theme::Text);
 
     std::wstring sub;
     if (g_viewDay == 0) {
@@ -166,39 +225,51 @@ void PaintPanel(HDC dc) {
         sub = FmtWeekdayCn(WeekdayMon(y, m, d));
         sub += L" · 第 " + std::to_wstring(g_page + 1) + L" 页";
     }
-    if (input::Status().activeMode == 1) sub += L" · 数位板";
-    RECT sr = {g.date.left + (int)lround(14 * g.s), g.date.top + (int)lround(56 * g.s),
+    RECT sr = {g.date.left + (int)lround(14 * g.s), g.date.top + (int)lround(54 * g.s),
                g.date.right - (int)lround(6 * g.s), g.date.bottom - (int)lround(4 * g.s)};
     DrawTextLeft(dc, sub, sr, g_fonts.label, theme::TextDim);
 
-    // 日期块右侧竖线
-    VLineC(dc, g.panel.top + (int)lround(14 * g.s), g.panel.bottom - (int)lround(14 * g.s),
-           g.date.right, theme::Mix(theme::PanelBg, theme::Border, 0.35));
+    // ----- 第一格：键盘 -----
+    DrawValueCell(dc, g.cellA, L"键盘敲击", FmtU64(c.keys), FmtWan(c.keys), g_fonts.big);
+    VLineC(dc, g.panel.top + (int)lround(10 * g.s), g.panel.bottom - (int)lround(10 * g.s),
+           g.cellA.right, theme::Mix(theme::PanelBg, theme::Border, 0.30));
 
-    // ----- 统计：一行 9 项，鼠标与数位板合并 -----
-    RECT st = g.stats;
-    struct Item { const wchar_t* label; std::wstring value; };
-    Item items[9] = {
-        {L"移动距离", FmtDist(c.moveM, 2) + L" m"},
-        {L"键盘敲击", FmtU64(c.keys) + L" 次"},
-        {L"左键", FmtU64(c.lb) + L" 次"},
-        {L"右键", FmtU64(c.rb) + L" 次"},
-        {L"中键", FmtU64(c.mb) + L" 次"},
-        {L"后退", FmtU64(c.back) + L" 次"},
-        {L"前进", FmtU64(c.forward) + L" 次"},
-        {L"滚轮上", FmtU64(c.wUp) + L" 次"},
-        {L"滚轮下", FmtU64(c.wDn) + L" 次"},
+    // ----- 第二格：鼠标移动 -----
+    DrawValueCell(dc, g.cellB, L"鼠标移动", FmtDist(c.moveM, 2) + L" M", FmtKm(c.moveM),
+                  g_fonts.big);
+    VLineC(dc, g.panel.top + (int)lround(10 * g.s), g.panel.bottom - (int)lround(10 * g.s),
+           g.cellB.right, theme::Mix(theme::PanelBg, theme::Border, 0.30));
+
+    // ----- 第三格：2 行 -----
+    struct Item {
+        int r, c;
+        const wchar_t* label;
+        uint64_t v;
     };
-    int w = (st.right - st.left) / 9;
-    int cy0 = st.top + (int)lround(8 * g.s);
-    int cy1 = st.bottom - (int)lround(8 * g.s);
-    for (int i = 0; i < 9; ++i) {
-        RECT cr = {st.left + i * w, cy0, st.left + (i + 1) * w, cy1};
-        if (i > 0)
-            VLineC(dc, cr.top + (int)lround(2 * g.s), cr.bottom - (int)lround(2 * g.s), cr.left,
-                   theme::Mix(theme::PanelBg, theme::Border, 0.22));
-        DrawChip(dc, cr, items[i].label, items[i].value);
+    Item items[7] = {
+        {0, 0, L"左键", c.lb},
+        {0, 1, L"右键", c.rb},
+        {0, 2, L"中键", c.mb},
+        {1, 0, L"前进", c.forward},
+        {1, 1, L"后退", c.back},
+        {1, 2, L"滚轮上", c.wUp},
+        {1, 3, L"滚轮下", c.wDn},
+    };
+    for (const auto& it : items) {
+        DrawValueCell(dc, g.grid[it.r][it.c], it.label, FmtU64(it.v), FmtWan(it.v),
+                      g_fonts.stat);
     }
+    DrawPanelButton(dc, g.btnSettings, L"设置", g_hover == 1);
+    DrawPanelButton(dc, g.btnTotal, L"总计", g_hover == 2);
+
+    // 网格分隔线
+    COLORREF div = theme::Mix(theme::PanelBg, theme::Border, 0.30);
+    for (int cc = 1; cc < 5; ++cc) {
+        int x = g.cellC.left + cc * ((g.cellC.right - g.cellC.left) / 5);
+        VLineC(dc, g.panel.top + (int)lround(18 * g.s), g.panel.bottom - (int)lround(18 * g.s), x,
+               div);
+    }
+    HLineC(dc, g.cellC.left, g.cellC.right, g.cellC.top + (g.cellC.bottom - g.cellC.top) / 2, div);
 }
 
 void DrawKeyboard(HDC dc) {
@@ -217,7 +288,6 @@ void DrawKeyboard(HDC dc) {
         double t = ratio > 0 ? std::pow(ratio, 0.45) : 0.0;
         COLORREF fill = theme::Heat(t);
         FillRectC(dc, rc, fill);
-        // 高热键用更亮的灰边框强调，低热键保持暗灰
         COLORREF keyBorder = t > 0.62 ? theme::Border : theme::KeyBorder;
         FrameRectC(dc, rc, keyBorder, 1);
         COLORREF labelColor = theme::OnFill(fill);
@@ -229,18 +299,16 @@ void DrawKeyboard(HDC dc) {
         RECT lr = {rc.left + 2, rc.top + 2, rc.right - 2, rc.top + 2 + labelH};
         const wchar_t* label = k.label;
 
-        // 文字过宽时换小字号
         HFONT font = g_fonts.key;
         SIZE sz = {};
-        HDC ref = dc;
-        HGDIOBJ old = SelectObject(ref, g_fonts.key);
-        GetTextExtentPoint32W(ref, label, (int)wcslen(label), &sz);
-        SelectObject(ref, old);
+        HGDIOBJ old = SelectObject(dc, g_fonts.key);
+        GetTextExtentPoint32W(dc, label, (int)wcslen(label), &sz);
+        SelectObject(dc, old);
         if (sz.cx > w - 6) {
             font = g_fonts.keySm;
-            old = SelectObject(ref, g_fonts.keySm);
-            GetTextExtentPoint32W(ref, label, (int)wcslen(label), &sz);
-            SelectObject(ref, old);
+            old = SelectObject(dc, g_fonts.keySm);
+            GetTextExtentPoint32W(dc, label, (int)wcslen(label), &sz);
+            SelectObject(dc, old);
         }
         DrawTextC(dc, label, lr, font, labelColor,
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
@@ -248,8 +316,7 @@ void DrawKeyboard(HDC dc) {
         if (h >= 34) {
             RECT cr = {rc.left + 2, rc.bottom - (int)lround(h * 0.38) - 2, rc.right - 2,
                        rc.bottom - 2};
-            std::wstring num = std::to_wstring(cnt);
-            DrawTextC(dc, num, cr, g_fonts.keyCount, countColor,
+            DrawTextC(dc, std::to_wstring(cnt), cr, g_fonts.keyCount, countColor,
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
     }
@@ -270,7 +337,7 @@ void UpdateViewDay() {
     }
 }
 
-// ---------------- 翻页（带长按 / 连按加速，两端停住） ----------------
+// ---------------- 翻页 ----------------
 void StepPages(int delta) {
     if (!g_hwnd || delta == 0) return;
     int maxPage = MaxPage();
@@ -283,40 +350,35 @@ void StepPages(int delta) {
 
 void StopHold() {
     g_nav.holding = false;
+    g_nav.holdPages = 0;
     if (g_hwnd) KillTimer(g_hwnd, 3);
 }
 
-// 离散按键：1 秒内 6 次持续 1 秒后，每次翻 2 页并在 2 秒内加到 5 页
+// 连点分级：1~3 次 1 页；4~8 次 2 页；9~13 次 5 页；14~18 次 10 页；19 次起 20 页
 void HandlePageKey(int dir) {
     uint64_t now = NowMs();
-    auto& ps = g_nav.presses;
-    ps.erase(std::remove_if(ps.begin(), ps.end(),
-                            [now](uint64_t t) { return now - t > 1500; }),
-             ps.end());
-    ps.push_back(now);
-    int recent = 0;
-    for (uint64_t t : ps)
-        if (now - t <= 1000) ++recent;
-    if (recent >= 6) {
-        if (!g_nav.rateStart) g_nav.rateStart = now;
-    } else {
-        g_nav.rateStart = 0;
-    }
+    if (g_nav.lastDir != 0 && dir != g_nav.lastDir) g_nav.chain = 0;
+    if (g_nav.lastPress != 0 && now - g_nav.lastPress > 180) g_nav.chain = 0;
+    g_nav.chain++;
+
     int pages = 1;
-    if (g_nav.rateStart && now - g_nav.rateStart >= 1000) {
-        double t = std::min(1.0, (now - g_nav.rateStart - 1000) / 2000.0);
-        pages = 2 + (int)lround(3.0 * t); // 2 → 5
-    }
+    if (g_nav.chain >= 19) pages = 20;
+    else if (g_nav.chain >= 14) pages = 10;
+    else if (g_nav.chain >= 9) pages = 5;
+    else if (g_nav.chain >= 4) pages = 2;
     StepPages(dir * pages);
+
+    g_nav.lastPress = now;
+    g_nav.lastDir = dir;
 
     g_nav.holding = true;
     g_nav.holdStart = now;
-    g_nav.lastAuto = now;
     g_nav.holdDir = dir;
+    g_nav.holdPages = 0;
     SetTimer(g_hwnd, 3, 16, nullptr);
 }
 
-// 长按：200ms 后开始连翻，4 页/秒起步，2 秒内加速到 10 页/秒
+// 长按：200ms 后开始，2 秒内由 1 页/秒 线性加速到 20 页/秒（积分式推进）
 void TickHold() {
     if (!g_hwnd) return;
     if (!g_nav.holding) {
@@ -324,38 +386,40 @@ void TickHold() {
         return;
     }
     uint64_t now = NowMs();
-    if (!g_nav.presses.empty() && now - g_nav.presses.back() > 600) {
-        g_nav.rateStart = 0;
-        g_nav.presses.clear();
-    }
     uint64_t held = now - g_nav.holdStart;
     if (held < 200) return;
-    double t = std::min(1.0, (held - 200) / 2000.0);
-    double rate = 4.0 + 6.0 * t; // 4 → 10 页/秒
-    uint64_t interval = (uint64_t)(1000.0 / rate);
-    if (now - g_nav.lastAuto >= interval) {
-        g_nav.lastAuto = now;
-        StepPages(g_nav.holdDir);
+    double t = (double)(held - 200) / 1000.0;
+    double pages = (t <= 2.0) ? (t + 19.0 * t * t / 4.0) : (21.0 + 20.0 * (t - 2.0));
+    int whole = (int)std::floor(pages);
+    if (whole > g_nav.holdPages) {
+        StepPages(g_nav.holdDir * (whole - g_nav.holdPages));
+        g_nav.holdPages = whole;
     }
 }
 
 void ApplyDarkFrame(HWND hwnd) {
     BOOL dark = TRUE;
-    DwmSetWindowAttribute(hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof(dark));
+    DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
     COLORREF border = theme::Primary;
-    DwmSetWindowAttribute(hwnd, 34 /*DWMWA_BORDER_COLOR*/, &border, sizeof(border));
+    DwmSetWindowAttribute(hwnd, 34, &border, sizeof(border));
     COLORREF caption = theme::Bg;
-    DwmSetWindowAttribute(hwnd, 35 /*DWMWA_CAPTION_COLOR*/, &caption, sizeof(caption));
+    DwmSetWindowAttribute(hwnd, 35, &caption, sizeof(caption));
     COLORREF text = theme::Text;
-    DwmSetWindowAttribute(hwnd, 36 /*DWMWA_TEXT_COLOR*/, &text, sizeof(text));
+    DwmSetWindowAttribute(hwnd, 36, &text, sizeof(text));
+}
+
+int HitTest(POINT pt) {
+    if (PtInRect(&g_geom.btnSettings, pt)) return 1;
+    if (PtInRect(&g_geom.btnTotal, pt)) return 2;
+    if (PtInRect(&g_geom.date, pt)) return 3;
+    return 0;
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE: {
             ApplyDarkFrame(hwnd);
-            UINT dpi = GetDpiForWindow(hwnd);
-            CreateFonts(g_fonts, (int)(dpi ? dpi : 96));
+            CreateFonts(g_fonts, DpiOf(hwnd));
             ComputeGeom(hwnd);
             ApplyWindowSize(hwnd);
             SetTimer(hwnd, 1, 1000, nullptr);
@@ -383,8 +447,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             return 0;
         case WM_KEYDOWN: {
-            // 屏蔽系统自动重复：长按节奏由 TickHold 控制
-            if (lParam & (1u << 30)) return 0;
+            if (lParam & (1u << 30)) return 0; // 系统自动重复交给自己的加速逻辑
             switch (wParam) {
                 case VK_LEFT:
                 case VK_UP:
@@ -411,29 +474,35 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             break;
         case WM_KILLFOCUS:
             StopHold();
-            g_nav.rateStart = 0;
-            g_nav.presses.clear();
+            g_nav.chain = 0;
+            g_nav.lastPress = 0;
             return 0;
         case WM_MOUSEWHEEL: {
             int delta = GET_WHEEL_DELTA_WPARAM(wParam);
             StepPages(delta > 0 ? -1 : 1);
             return 0;
         }
+        case WM_MOUSEMOVE: {
+            POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            int h = HitTest(pt);
+            if (h != g_hover) {
+                g_hover = h;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            SetCursor(LoadCursorW(nullptr, h ? IDC_HAND : IDC_ARROW));
+            return 0;
+        }
         case WM_LBUTTONUP: {
             POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-            if (PtInRect(&g_geom.date, pt)) {
-                calendar::Open(hwnd, g_viewDay == 0 ? store::TodayKey() : g_viewDay);
-                return 0;
-            }
-            break;
-        }
-        case WM_SETCURSOR: {
-            POINT pt;
-            GetCursorPos(&pt);
-            ScreenToClient(hwnd, &pt);
-            if (PtInRect(&g_geom.date, pt)) {
-                SetCursor(LoadCursorW(nullptr, IDC_HAND));
-                return TRUE;
+            switch (HitTest(pt)) {
+                case 1: app::OpenSettings(); return 0;
+                case 2:
+                    StepPages(-g_page);
+                    return 0;
+                case 3:
+                    calendar::Open(hwnd, g_viewDay == 0 ? store::TodayKey() : g_viewDay);
+                    return 0;
+                default: break;
             }
             break;
         }
@@ -441,8 +510,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             RECT* pr = (RECT*)lParam;
             SetWindowPos(hwnd, nullptr, pr->left, pr->top, pr->right - pr->left,
                          pr->bottom - pr->top, SWP_NOZORDER | SWP_NOACTIVATE);
-            UINT dpi = GetDpiForWindow(hwnd);
-            CreateFonts(g_fonts, (int)(dpi ? dpi : 96));
+            CreateFonts(g_fonts, DpiOf(hwnd));
             ComputeGeom(hwnd);
             ApplyWindowSize(hwnd);
             InvalidateRect(hwnd, nullptr, FALSE);
@@ -478,7 +546,7 @@ void RegisterClass(HINSTANCE inst) {
     wc.hInstance = inst;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.lpszClassName = APP_CLASS_MAIN;
-    wc.hIcon = LoadIconW(inst, L"IDI_APP");
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(IDI_APP));
     wc.hIconSm = wc.hIcon;
     wc.style = CS_DBLCLKS;
     RegisterClassExW(&wc);
@@ -491,15 +559,20 @@ HWND Create(HINSTANCE inst) {
     g_geom.W = 1400;
     g_geom.H = 620;
 
-    int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
     HWND hwnd = CreateWindowExW(WS_EX_APPWINDOW, APP_CLASS_MAIN, APP_NAME,
-                                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, x, y,
-                                g_geom.W, g_geom.H, nullptr, nullptr, inst, nullptr);
+                                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+                                CW_USEDEFAULT, CW_USEDEFAULT, g_geom.W, g_geom.H, nullptr,
+                                nullptr, inst, nullptr);
     if (!hwnd) return nullptr;
     g_hwnd = hwnd;
     SetWindowTextW(hwnd, (std::wstring(APP_NAME) + L" v" + APP_VERSION).c_str());
+    // 明确设置窗口图标（任务栏/Alt+Tab）
+    HICON big = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 0, 0,
+                                  LR_DEFAULTSIZE);
+    HICON smallIcon = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 16, 16, 0);
+    if (big) SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)big);
+    if (smallIcon) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)smallIcon);
 
-    // 位置：优先使用上次位置，否则在主屏居中
     if (g_cfg.winX != INT_MIN && g_cfg.winY != INT_MIN) {
         SetWindowPos(hwnd, nullptr, g_cfg.winX, g_cfg.winY, 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -517,11 +590,7 @@ HWND Create(HINSTANCE inst) {
 
 void Navigate(int delta) {
     if (!g_hwnd || delta == 0) return;
-    int maxPage = MaxPage();
-    int page = std::clamp(g_page + delta, 0, maxPage);
-    g_page = page;
-    UpdateViewDay();
-    InvalidateRect(g_hwnd, nullptr, FALSE);
+    StepPages(delta);
 }
 
 void GoToDay(uint32_t dayKey) {
@@ -562,8 +631,20 @@ void OnDayRollover() {
 }
 
 uint32_t CurrentDayKey() { return g_viewDay; }
-HWND Window() { return g_hwnd; }
 int CurrentPage() { return g_page; }
+HWND Window() { return g_hwnd; }
+
+RECT DateButtonScreenRect() {
+    RECT r = {0, 0, 0, 0};
+    if (!g_hwnd) return r;
+    POINT tl = {g_geom.date.left, g_geom.date.bottom};
+    ClientToScreen(g_hwnd, &tl);
+    r.left = tl.x;
+    r.top = tl.y;
+    r.right = tl.x + 1;
+    r.bottom = tl.y + 1;
+    return r;
+}
 
 void ShowWindow_(bool show) {
     if (!g_hwnd) return;

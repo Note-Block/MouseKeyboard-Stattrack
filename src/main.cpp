@@ -269,8 +269,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
 
     input::Configure();
 
-    g_iconBig = (HICON)LoadImageW(inst, L"IDI_APP", IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
-    g_iconSmall = (HICON)LoadImageW(inst, L"IDI_APP", IMAGE_ICON, 16, 16, LR_SHARED);
+    g_iconBig = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE);
+    g_iconSmall = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 16, 16, 0);
 
     ui::RegisterClass(inst);
     calendar::RegisterClass(inst);
