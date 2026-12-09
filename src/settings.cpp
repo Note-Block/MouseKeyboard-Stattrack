@@ -166,8 +166,8 @@ void PaintAll(HDC dc) {
     Section(dc, S(80), L"设备与距离换算");
     for (int i = 0; i < 3; ++i) DrawLabel(dc, S(26), g_fields[i].rc.top + S(2), g_fields[i].label);
     DrawHint(dc, S(26) + S(196) + S(158), S(104) + S(3), L"像素 ÷ DPI × 0.0254 = 米");
-    DrawHint(dc, S(26) + S(196) + S(158), S(140) + S(3), L"按板面尺寸换算笔的移动");
-    DrawHint(dc, S(26) + S(196) + S(158), S(176) + S(3), L"数位板有效区域（毫米）");
+    DrawHint(dc, S(26) + S(196) + S(158), S(140) + S(3), L"单位:毫米");
+    DrawHint(dc, S(26) + S(196) + S(158), S(176) + S(3), L"数位板有效区域");
 
     DrawLabel(dc, S(26), S(222), L"移动换算方式");
     DrawButton(dc, g_btnDevice, ModeName(g_deviceMode), false, g_hover == 1);
@@ -176,7 +176,7 @@ void PaintAll(HDC dc) {
         std::wstring txt = g_mapOptions.empty() ? L"主显示器" : g_mapOptions[g_mapSel].first;
         DrawButton(dc, g_btnMap, txt, false, g_hover == 2);
     }
-    DrawHint(dc, S(26), S(292), L"提示：本程序以管理员权限运行，游戏内也能捕获按键与鼠标/笔的移动");
+    DrawHint(dc, S(26), S(292), L"只有以管理员权限运行，游戏中才能捕获按键与鼠标的移动");
 
     // ---- 记录规则 ----
     Section(dc, S(322), L"记录规则");
@@ -191,14 +191,14 @@ void PaintAll(HDC dc) {
     // ---- 启动与运行 ----
     Section(dc, S(542), L"启动与运行");
     DrawButton(dc, g_btnAutostart,
-               app::AutostartEnabled() ? L"开机启动：已开启（任务计划 · 管理员 · 高优先级）"
-                                       : L"开机启动：未开启（点击开启）",
+               app::AutostartEnabled() ? L"开机启动：已开启"
+                                       : L"开机启动：未开启",
                app::AutostartEnabled(), g_hover == 5);
     DrawSmall(dc, S(26), S(610), L"以任务计划「" APP_TASK_NAME L"」在登录时以最高权限启动，不会弹出 UAC");
 
     // ---- 状态 ----
     auto st = input::Status();
-    std::wstring hooks = st.hooksOK ? L"钩子正常" : L"钩子异常（请重启程序）";
+    std::wstring hooks = st.hooksOK ? L"钩子正常" : L"钩子异常，需重启程序";
     std::wstring dev = (st.activeMode == 1) ? L"当前按数位板换算" : L"当前按鼠标换算";
     DrawSmall(dc, S(26), S(640), L"状态 · " + hooks + L" · " + dev, theme::TextDim);
     std::wstring tablet = st.tabletName.empty() ? L"未检测到笔设备"
