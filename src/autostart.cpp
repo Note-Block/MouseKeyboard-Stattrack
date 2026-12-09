@@ -88,7 +88,7 @@ bool Enable() {
             BSTR author = B(L"MouseKeyboard-Stattrack");
             reg->put_Author(author);
             SysFreeString(author);
-            BSTR desc = B(L"键盘/鼠标使用统计，登录时以最高权限启动");
+            BSTR desc = B(L"键盘与鼠标使用统计，登录时以最高权限启动");
             reg->put_Description(desc);
             SysFreeString(desc);
             reg->Release();

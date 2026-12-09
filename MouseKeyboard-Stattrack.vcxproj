@@ -57,7 +57,7 @@
       <SubSystem>Windows</SubSystem>
       <GenerateManifest>false</GenerateManifest>
       <EnableUAC>false</EnableUAC>
-      <AdditionalDependencies>user32.lib;gdi32.lib;shell32.lib;advapi32.lib;comctl32.lib;ole32.lib;oleaut32.lib;dwmapi.lib;taskschd.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>user32.lib;gdi32.lib;shell32.lib;advapi32.lib;comctl32.lib;ole32.lib;oleaut32.lib;dwmapi.lib;taskschd.lib;hid.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <!-- 清单由 res\app.rc 内嵌（Release=requireAdministrator，Debug=asInvoker），禁用链接器自带的清单以避免资源重复 -->
       <AdditionalOptions>/MANIFEST:NO /ignore:4075 %(AdditionalOptions)</AdditionalOptions>
     </Link>
@@ -97,6 +97,9 @@
     <ClCompile Include="src\autostart.cpp" />
     <ClCompile Include="src\calendar.cpp" />
     <ClCompile Include="src\config.cpp" />
+    <ClCompile Include="src\devices.cpp" />
+    <ClCompile Include="src\devpicker.cpp" />
+    <ClCompile Include="src\firstrun.cpp" />
     <ClCompile Include="src\input.cpp" />
     <ClCompile Include="src\layout.cpp" />
     <ClCompile Include="src\main.cpp" />
@@ -110,6 +113,9 @@
     <ClInclude Include="src\calendar.h" />
     <ClInclude Include="src\common.h" />
     <ClInclude Include="src\config.h" />
+    <ClInclude Include="src\devices.h" />
+    <ClInclude Include="src\devpicker.h" />
+    <ClInclude Include="src\firstrun.h" />
     <ClInclude Include="src\input.h" />
     <ClInclude Include="src\layout.h" />
     <ClInclude Include="src\settings.h" />

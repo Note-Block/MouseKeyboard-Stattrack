@@ -3,6 +3,9 @@
 #include "autostart.h"
 #include "calendar.h"
 #include "config.h"
+#include "devices.h"
+#include "devpicker.h"
+#include "firstrun.h"
 #include "input.h"
 #include "settings.h"
 #include "store.h"
@@ -28,6 +31,7 @@ enum MenuId : UINT {
     ID_AUTOSTART = 1004,
     ID_QUIT = 1005,
     ID_RESET_PAGE = 1006,
+    ID_FIRSTRUN = 1007,
 };
 
 void UpdateTrayTip() {
@@ -41,7 +45,7 @@ void UpdateTrayTip() {
     store::GetDay(store::TodayKey(), c);
     std::wstring tip = APP_NAME L"\n今日 键盘 " + FmtU64(c.keys) + L" 次 · 移动 " +
                        FmtDist(c.moveM, 2) + L" m";
-    if (input::Paused()) tip = APP_NAME L"\n（已暂停记录）";
+    if (input::Paused()) tip = APP_NAME L"\n已暂停记录";
     wcsncpy_s(nid.szTip, tip.c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
@@ -78,7 +82,8 @@ void ShowTrayMenu() {
     bool visible = IsWindowVisible(ui::Window()) != FALSE;
     AppendMenuW(m, MF_STRING | (visible ? MF_CHECKED : 0), ID_SHOW, L"显示统计窗口");
     AppendMenuW(m, MF_STRING, ID_RESET_PAGE, L"回到总计页");
-    AppendMenuW(m, MF_STRING, ID_SETTINGS, L"设置…");
+    AppendMenuW(m, MF_STRING, ID_SETTINGS, L"设置");
+    AppendMenuW(m, MF_STRING, ID_FIRSTRUN, L"首次使用说明");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING | (input::Paused() ? MF_CHECKED : 0), ID_PAUSE, L"暂停记录");
     AppendMenuW(m, MF_STRING | (g_autostart ? MF_CHECKED : 0), ID_AUTOSTART, L"开机启动");
@@ -156,6 +161,11 @@ void OpenSettings() {
     settings_ui::Open(owner);
 }
 
+void ShowFirstRun() {
+    if (!g_main) return;
+    firstrun::Show(ui::Window() ? ui::Window() : g_main);
+}
+
 void ApplySettings() {
     ApplyRuntimeSettings();
     ui::Relayout();
@@ -193,6 +203,7 @@ static LRESULT CALLBACK FrameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 case ID_SHOW: app::ShowMainWindow(); return 0;
                 case ID_RESET_PAGE: ui::ResetFirstPage(); app::ShowMainWindow(); return 0;
                 case ID_SETTINGS: app::OpenSettings(); return 0;
+                case ID_FIRSTRUN: app::ShowFirstRun(); return 0;
                 case ID_PAUSE: {
                     bool p = !input::Paused();
                     input::SetPaused(p);
@@ -214,7 +225,6 @@ static LRESULT CALLBACK FrameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 case NIN_KEYSELECT:
                 case WM_LBUTTONUP:
                 case WM_LBUTTONDBLCLK:
-                    // 单击、双击都只负责“打开”，不再切换隐藏
                     app::ShowMainWindow();
                     return 0;
                 case WM_RBUTTONUP:
@@ -277,6 +287,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
     g_msgTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
 
     LoadSettings();
+    devices::Init();
     store::Init();
 
     // 高优先级
@@ -290,9 +301,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
     ui::RegisterClass(inst);
     calendar::RegisterClass(inst);
     settings_ui::RegisterClass(inst);
+    devpicker::RegisterClass(inst);
+    firstrun::RegisterClass(inst);
     RegisterFrameClass(inst);
 
-    // 隐藏的消息窗口：托盘、定时器、单实例通知
+    // 隐藏的消息窗口
     g_main = CreateWindowExW(WS_EX_TOOLWINDOW, L"MKStat_FrameWnd", APP_NAME, WS_POPUP, 0, 0, 1, 1,
                              nullptr, nullptr, inst, nullptr);
     if (!g_main) return 1;
@@ -303,7 +316,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
 
     g_autostart = autostart::Query();
     if (!g_autostart && g_cfg.autoInstallTask) {
-        // 首次运行（或任务被删除）时自动注册“登录时以最高权限启动”的任务计划
+        // 首次运行时自动注册登录时以最高权限启动的任务计划
         if (autostart::Enable()) {
             g_autostart = true;
             LogLine(L"autostart task installed on startup");
@@ -314,6 +327,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
     TrayAdd();
 
     if (!startHidden) ui::ShowWindow_(true);
+    if (!g_cfg.firstRunDone && !startHidden) {
+        firstrun::Show(ui::Window());
+        g_cfg.firstRunDone = 1;
+        SaveSettings();
+    }
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

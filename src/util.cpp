@@ -69,11 +69,11 @@ static FILETIME LocalNowMinusHours(int hours) {
 uint32_t DayKeyNow(int startHour) {
     if (startHour < 0) startHour = 0;
     if (startHour > 23) startHour = 23;
+    // LocalNowMinusHours 已经按“本地墙上时间”做了减法，
+    // 这里不能再做一次 UTC→本地 转换（否则会多出 8 小时，晚上 21 点后就跨到第二天）
     FILETIME ft = LocalNowMinusHours(startHour);
-    FILETIME local;
-    FileTimeToLocalFileTime(&ft, &local);
     SYSTEMTIME st;
-    FileTimeToSystemTime(&local, &st);
+    FileTimeToSystemTime(&ft, &st);
     return MakeDayKey(st.wYear, st.wMonth, st.wDay);
 }
 

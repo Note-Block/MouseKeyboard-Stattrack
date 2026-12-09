@@ -1,5 +1,7 @@
 #include "input.h"
+
 #include "config.h"
+#include "devices.h"
 #include "store.h"
 #include "util.h"
 
@@ -9,7 +11,7 @@
 namespace input {
 namespace {
 
-// ---- 参数（主线程可能改，钩子线程读） ----
+// ---- 参数 ----
 std::atomic<int>    g_dpi{800};
 std::atomic<double> g_tabWmm{250.0};
 std::atomic<double> g_tabHmm{150.0};
@@ -17,14 +19,6 @@ std::atomic<int>    g_cfgMode{0};
 std::atomic<int>    g_mapW{2560};
 std::atomic<int>    g_mapH{1440};
 std::atomic<bool>   g_paused{false};
-
-// ---- 设备识别 ----
-std::atomic<uint64_t> g_lastTabletRaw{0};  // 最近一次来自笔设备的原始输入时刻
-std::atomic<int>      g_activeMode{0};     // 0 鼠标 1 数位板
-std::wstring          g_tabletName;        // 受 g_devMutex 保护
-std::mutex            g_devMutex;
-std::unordered_set<HANDLE> g_penDevices;
-std::atomic<int>      g_penCount{0};
 
 // ---- 钩子/线程 ----
 HHOOK  g_hKb = nullptr;
@@ -36,7 +30,7 @@ DWORD  g_hookThreadId = 0;
 std::atomic<bool> g_hooksOK{false};
 std::atomic<bool> g_quit{false};
 
-// ---- 钩子内部状态（只在钩子线程访问） ----
+// ---- 钩子内部状态 ----
 POINT  g_lastPt = {0, 0};
 bool   g_haveLastPt = false;
 bool   g_keyDown[KEY_SLOTS] = {};
@@ -80,92 +74,10 @@ void AddDistance(double meters) {
     store::LiveTotal().moveM.fetch_add(meters, std::memory_order_relaxed);
 }
 
-bool TabletModeActive() {
-    int cfg = g_cfgMode.load(std::memory_order_relaxed);
-    if (cfg == 1) return false;
-    if (cfg == 2) return true;
-    uint64_t last = g_lastTabletRaw.load(std::memory_order_relaxed);
-    if (last == 0) return false;
-    return (NowMs() - last) < 2000;
-}
-
-// 扫描原始输入设备，标记笔类设备
-void ScanDevices() {
-    std::vector<RAWINPUTDEVICELIST> list;
-    UINT n = 0;
-    if (GetRawInputDeviceList(nullptr, &n, sizeof(RAWINPUTDEVICELIST)) != 0 || n == 0) return;
-    list.resize(n);
-    n = (UINT)list.size();
-    UINT got = GetRawInputDeviceList(list.data(), &n, sizeof(RAWINPUTDEVICELIST));
-    if (got == (UINT)-1) return;
-
-    std::unordered_set<HANDLE> pens;
-    std::wstring penName;
-    std::wstring penNames;
-    for (UINT i = 0; i < got; ++i) {
-        HANDLE dev = list[i].hDevice;
-        bool isPen = false;
-        if (list[i].dwType == RIM_TYPEHID) {
-            RID_DEVICE_INFO di = {};
-            di.cbSize = sizeof(di);
-            UINT sz = sizeof(di);
-            if (GetRawInputDeviceInfoW(dev, RIDI_DEVICEINFO, &di, &sz) != (UINT)-1 &&
-                di.dwType == RIM_TYPEHID) {
-                USHORT page = di.hid.usUsagePage;
-                USHORT usage = di.hid.usUsage;
-                // 0x0D: Digitizer；0x01 数字化仪、0x02 笔、0x03 光笔
-                if (page == 0x0D && (usage == 0x01 || usage == 0x02 || usage == 0x03)) isPen = true;
-            }
-        }
-        wchar_t name[512] = {};
-        UINT nameSz = sizeof(name);
-        if (GetRawInputDeviceInfoW(dev, RIDI_DEVICENAME, name, &nameSz) == (UINT)-1) name[0] = 0;
-        std::wstring low = name;
-        for (auto& ch : low) ch = towlower(ch);
-        if (low.find(L"wacom") != std::wstring::npos || low.find(L"pen") != std::wstring::npos ||
-            low.find(L"digitizer") != std::wstring::npos || low.find(L"stylus") != std::wstring::npos ||
-            low.find(L"056a") != std::wstring::npos) {
-            if (list[i].dwType == RIM_TYPEHID || list[i].dwType == RIM_TYPEMOUSE) isPen = true;
-        }
-        if (isPen) {
-            pens.insert(dev);
-            if (penName.empty() && name[0]) penName = name;
-            if (penNames.size() < 300 && name[0]) {
-                if (!penNames.empty()) penNames += L" | ";
-                penNames += name;
-            }
-        }
-    }
-    {
-        std::lock_guard<std::mutex> lk(g_devMutex);
-        g_penDevices = pens;
-        if (!penName.empty()) g_tabletName = penName;
-    }
-    g_penCount.store((int)pens.size(), std::memory_order_relaxed);
-    LogLine(L"raw devices: %u total, %d pen-like: %ls", got, (int)pens.size(), penNames.c_str());
-}
-
-bool IsPenDevice(HANDLE dev) {
-    std::lock_guard<std::mutex> lk(g_devMutex);
-    return g_penDevices.count(dev) != 0;
-}
-
-void RegisterRawDevices(HWND target) {
-    RAWINPUTDEVICE rid[3] = {};
-    rid[0].usUsagePage = 0x01; rid[0].usUsage = 0x02; // Mouse
-    rid[0].dwFlags = RIDEV_INPUTSINK | RIDEV_DEVNOTIFY; rid[0].hwndTarget = target;
-    rid[1].usUsagePage = 0x0D; rid[1].usUsage = 0x02; // Pen
-    rid[1].dwFlags = RIDEV_INPUTSINK | RIDEV_DEVNOTIFY; rid[1].hwndTarget = target;
-    rid[2].usUsagePage = 0x0D; rid[2].usUsage = 0x01; // Digitizer
-    rid[2].dwFlags = RIDEV_INPUTSINK | RIDEV_DEVNOTIFY; rid[2].hwndTarget = target;
-    if (!RegisterRawInputDevices(rid, 3, sizeof(RAWINPUTDEVICE))) {
-        // 逐项重试，允许部分成功（笔设备可能被系统占用）
-        for (int i = 0; i < 3; ++i) {
-            BOOL ok = RegisterRawInputDevices(&rid[i], 1, sizeof(RAWINPUTDEVICE));
-            if (!ok) LogLine(L"raw input register failed idx=%d err=%lu", i, GetLastError());
-        }
-    }
-}
+// 低层钩子里的兜底：只有 Raw Input 长时间收不到移动事件时才用
+bool RawAlive() { return (NowMs() - devices::LastRawTick()) < 5000; }
+// 只要 Raw Input 曾经成功匹配到物理设备，就不再让钩子统计距离
+bool RawUsable() { return devices::RawMatchedEver(); }
 
 LRESULT CALLBACK LLKeyboard(int nCode, WPARAM wParam, LPARAM lParam) {
     if (nCode == HC_ACTION && !g_paused.load(std::memory_order_relaxed)) {
@@ -200,20 +112,14 @@ LRESULT CALLBACK LLMouse(int nCode, WPARAM wParam, LPARAM lParam) {
         switch (wParam) {
             case WM_MOUSEMOVE: {
                 POINT p = ms->pt;
-                if (g_haveLastPt) {
+                // 正常情况下距离由 Raw Input 按设备统计；这里只做兜底
+                if (!RawUsable() && g_haveLastPt) {
                     double dx = (double)(p.x - g_lastPt.x);
                     double dy = (double)(p.y - g_lastPt.y);
                     if (dx != 0.0 || dy != 0.0) {
-                        bool injected = (ms->flags & LLMHF_INJECTED) != 0;
-                        bool tablet = TabletModeActive();
-                        // 笔的移动会被系统标记为注入事件；在“自动识别”且系统里确实有笔设备时，
-                        // 注入的鼠标移动按数位板换算，避免笔移动被算成鼠标。
-                        if (!tablet && g_cfgMode.load(std::memory_order_relaxed) == 0 &&
-                            injected && g_penCount.load(std::memory_order_relaxed) > 0) {
-                            tablet = true;
-                        }
-                        g_activeMode.store(tablet ? 1 : 0, std::memory_order_relaxed);
-                        double meters = 0.0;
+                        int mode = g_cfgMode.load(std::memory_order_relaxed);
+                        bool tablet = (mode == 2) || (mode == 0 && devices::AnyTabletActive(800));
+                        double meters;
                         if (tablet) {
                             int mw = g_mapW.load(std::memory_order_relaxed);
                             int mh = g_mapH.load(std::memory_order_relaxed);
@@ -227,7 +133,6 @@ LRESULT CALLBACK LLMouse(int nCode, WPARAM wParam, LPARAM lParam) {
                             if (dpi < 10) dpi = 800;
                             meters = std::hypot(dx, dy) / (double)dpi * 0.0254;
                         }
-                        // 过滤明显异常（切换分辨率/远程桌面造成的跳变）
                         if (meters < 50.0) AddDistance(meters);
                     }
                 }
@@ -245,11 +150,9 @@ LRESULT CALLBACK LLMouse(int nCode, WPARAM wParam, LPARAM lParam) {
                 break;
             }
             case WM_MOUSEWHEEL: {
-                // 滚轮增量在 mouseData 的高字节；个别驱动放在低字，做一次兜底
                 int delta = (int)(short)HIWORD(ms->mouseData);
                 if (delta == 0) delta = (int)(short)LOWORD(ms->mouseData);
                 g_wheelAcc += delta;
-                // 单次事件最多折算 20 格，避免异常数据（如 0x8000）造成爆发计数
                 int notches = std::clamp(g_wheelAcc / WHEEL_DELTA, -20, 20);
                 if (notches > 0) {
                     for (int i = 0; i < notches; ++i) BumpWheel(true);
@@ -274,8 +177,26 @@ void InstallHooks() {
     g_hMs = SetWindowsHookExW(WH_MOUSE_LL, LLMouse, inst, 0);
     g_hooksOK.store(g_hKb && g_hMs, std::memory_order_relaxed);
     LogLine(L"hooks installed kb=%p ms=%p err=%lu", (void*)g_hKb, (void*)g_hMs, GetLastError());
-    // 重置移动基准，避免重载钩子后出现一次大跳变
     g_haveLastPt = false;
+}
+
+void RegisterRawDevices(HWND target) {
+    RAWINPUTDEVICE rid[5] = {};
+    rid[0].usUsagePage = 0x01; rid[0].usUsage = 0x01; // Pointer
+    rid[1].usUsagePage = 0x01; rid[1].usUsage = 0x02; // Mouse
+    rid[2].usUsagePage = 0x0D; rid[2].usUsage = 0x01; // Digitizer
+    rid[3].usUsagePage = 0x0D; rid[3].usUsage = 0x02; // Pen
+    rid[4].usUsagePage = 0x0D; rid[4].usUsage = 0x05; // Touch Pad
+    for (auto& r : rid) {
+        r.dwFlags = RIDEV_INPUTSINK | RIDEV_DEVNOTIFY;
+        r.hwndTarget = target;
+    }
+    if (!RegisterRawInputDevices(rid, 5, sizeof(RAWINPUTDEVICE))) {
+        for (int i = 0; i < 5; ++i) {
+            if (!RegisterRawInputDevices(&rid[i], 1, sizeof(RAWINPUTDEVICE)))
+                LogLine(L"raw input register failed idx=%d err=%lu", i, GetLastError());
+        }
+    }
 }
 
 LRESULT CALLBACK RawWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -289,8 +210,12 @@ LRESULT CALLBACK RawWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (GetRawInputData((HRAWINPUT)lParam, RID_INPUT, buf, &rd, sizeof(RAWINPUTHEADER)) ==
                     rd) {
                     auto* ri = reinterpret_cast<RAWINPUT*>(buf);
-                    if (ri->header.dwType == RIM_TYPEHID || IsPenDevice(ri->header.hDevice)) {
-                        g_lastTabletRaw.store(NowMs(), std::memory_order_relaxed);
+
+                    if (ri->header.dwType == RIM_TYPEMOUSE) {
+                        devices::HandleRawMouse(ri->header.hDevice, ri->data.mouse.usFlags,
+                                                ri->data.mouse.lLastX, ri->data.mouse.lLastY);
+                    } else if (ri->header.dwType == RIM_TYPEHID) {
+                        devices::HandleRawHid(ri->header.hDevice);
                     }
                 }
             }
@@ -299,9 +224,9 @@ LRESULT CALLBACK RawWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_INPUT_DEVICE_CHANGE: {
             static uint64_t lastScan = 0;
             uint64_t now = NowMs();
-            if (now - lastScan > 2000) {
+            if (now - lastScan > 1500) {
                 lastScan = now;
-                ScanDevices();
+                devices::Refresh();
             }
             break;
         }
@@ -328,12 +253,12 @@ DWORD WINAPI HookThreadProc(LPVOID) {
                              nullptr, nullptr, wc.hInstance, nullptr);
     if (g_hRaw) {
         RegisterRawDevices(g_hRaw);
-        ScanDevices();
         SetTimer(g_hRaw, 1, 10 * 60 * 1000, nullptr);
     } else {
         LogLine(L"raw input window create failed %lu", GetLastError());
     }
 
+    devices::Refresh();
     InstallHooks();
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     SetEvent(g_hReady);
@@ -364,13 +289,15 @@ void Configure() {
     g_tabHmm.store(g_cfg.tabletHmm > 1 ? g_cfg.tabletHmm : 150.0, std::memory_order_relaxed);
     g_cfgMode.store(std::clamp(g_cfg.deviceMode, 0, 2), std::memory_order_relaxed);
     RECT mr = MapRectForTablet(g_cfg.tabletMap);
-    g_mapW.store(std::max(1L, mr.right - mr.left), std::memory_order_relaxed);
-    g_mapH.store(std::max(1L, mr.bottom - mr.top), std::memory_order_relaxed);
+    int mw = std::max<int>(1, (int)(mr.right - mr.left));
+    int mh = std::max<int>(1, (int)(mr.bottom - mr.top));
+    g_mapW.store(mw, std::memory_order_relaxed);
+    g_mapH.store(mh, std::memory_order_relaxed);
+    devices::SetMapSize(mw, mh);
     g_paused.store(g_cfg.paused != 0, std::memory_order_relaxed);
     g_haveLastPt = false;
     LogLine(L"configure: dpi=%d tablet=%.0fx%.0fmm mode=%d map=%dx%d paused=%d", g_cfg.dpi,
-            g_cfg.tabletWmm, g_cfg.tabletHmm, g_cfg.deviceMode, g_mapW.load(), g_mapH.load(),
-            g_cfg.paused);
+            g_cfg.tabletWmm, g_cfg.tabletHmm, g_cfg.deviceMode, mw, mh, g_cfg.paused);
 }
 
 bool Install() {
@@ -408,12 +335,8 @@ bool Paused() { return g_paused.load(std::memory_order_relaxed); }
 DeviceStatus Status() {
     DeviceStatus s;
     s.configuredMode = g_cfgMode.load(std::memory_order_relaxed);
-    s.activeMode = (s.configuredMode == 1) ? 0 : (s.configuredMode == 2 ? 1 : g_activeMode.load());
     s.hooksOK = g_hooksOK.load(std::memory_order_relaxed);
-    {
-        std::lock_guard<std::mutex> lk(g_devMutex);
-        s.tabletName = g_tabletName;
-    }
+    s.rawActive = RawAlive();
     return s;
 }
 

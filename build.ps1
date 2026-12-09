@@ -40,7 +40,7 @@ $lines = @(
     ("cl /nologo /std:c++20 /EHsc /O2 /Oi /GS /W3 /utf-8 /permissive- /DUNICODE /D_UNICODE " +
      "/D_WIN32_WINNT=0x0A00 /I res /Fo:`"$obj\\`" /Fd:`"$obj\\vc.pdb`" " +
      "src\*.cpp $def `"$obj\app.res`" /Fe:`"$exe`" /link /SUBSYSTEM:WINDOWS " +
-     "user32.lib gdi32.lib shell32.lib advapi32.lib comctl32.lib ole32.lib oleaut32.lib dwmapi.lib taskschd.lib"),
+     "user32.lib gdi32.lib shell32.lib advapi32.lib comctl32.lib ole32.lib oleaut32.lib dwmapi.lib taskschd.lib hid.lib"),
     "if errorlevel 1 exit /b 3",
     "exit /b 0"
 )

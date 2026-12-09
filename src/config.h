@@ -10,6 +10,7 @@ struct Settings {
     int    dayStartHour = 5;   // 每天几点换日
     int    retentionDays = 0;  // 历史保留天数，0=永久
     int    paused = 0;         // 暂停记录
+    int    firstRunDone = 0;   // 首次运行提示是否已看过
     int    winX = INT_MIN, winY = INT_MIN; // 主窗口位置
     int    autoInstallTask = 1;            // 启动时自动注册开机启动任务（仅当任务不存在）
 };

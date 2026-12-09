@@ -34,6 +34,7 @@ KEY_SC = {
 for i in range(1, 13):
     KEY_SC[f"f{i}"] = 0x3A + i  # F1=0x3B
 
+
 BASE_WEIGHT = {
     "space": 9.0, "e": 5.0, "a": 4.2, "s": 4.0, "d": 4.1, "f": 3.6, "g": 3.0, "h": 3.2,
     "j": 3.0, "k": 2.9, "l": 3.1, "r": 4.0, "t": 3.8, "u": 3.0, "i": 3.9, "o": 3.6,
@@ -46,6 +47,10 @@ BASE_WEIGHT = {
     ";": 0.6, "'": 0.5, ",": 0.9, ".": 0.9, "/": 0.5, "lwin": 0.4, "menu": 0.1,
     "home": 0.6, "end": 0.6, "pgup": 0.4, "pgdn": 0.4, "ins": 0.1,
 }
+
+# 用户常用键加权：z x d f j k w s a
+for _k in ("z", "x", "d", "f", "j", "k", "w", "s", "a"):
+    BASE_WEIGHT[_k] = BASE_WEIGHT.get(_k, 1.0) * 3.2
 
 
 def make_day(day: date, rng: random.Random):
@@ -94,7 +99,7 @@ def make_day(day: date, rng: random.Random):
 
 def main():
     target = sys.argv[1] if len(sys.argv) > 1 else r"D:\KMCounter\dist\data"
-    days = int(sys.argv[2]) if len(sys.argv) > 2 else 45
+    days = int(sys.argv[2]) if len(sys.argv) > 2 else 150
     os.makedirs(target, exist_ok=True)
     rng = random.Random(20261209)
     today = date.today()

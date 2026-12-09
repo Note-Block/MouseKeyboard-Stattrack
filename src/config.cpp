@@ -19,6 +19,7 @@ void LoadSettings() {
     g_cfg.retentionDays = IniGetInt(f, L"data", L"retention_days", 0);
     if (g_cfg.retentionDays < 0) g_cfg.retentionDays = 0;
     g_cfg.paused = IniGetInt(f, L"state", L"paused", 0);
+    g_cfg.firstRunDone = IniGetInt(f, L"state", L"first_run_done", 0);
     g_cfg.autoInstallTask = IniGetInt(f, L"startup", L"auto_install", 1);
     g_cfg.winX = IniGetInt(f, L"window", L"x", INT_MIN);
     g_cfg.winY = IniGetInt(f, L"window", L"y", INT_MIN);
@@ -34,6 +35,7 @@ void SaveSettings() {
     IniSetInt(f, L"time", L"day_start", g_cfg.dayStartHour);
     IniSetInt(f, L"data", L"retention_days", g_cfg.retentionDays);
     IniSetInt(f, L"state", L"paused", g_cfg.paused);
+    IniSetInt(f, L"state", L"first_run_done", g_cfg.firstRunDone);
     IniSetInt(f, L"startup", L"auto_install", g_cfg.autoInstallTask);
 }
 

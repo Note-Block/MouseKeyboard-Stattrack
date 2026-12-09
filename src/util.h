@@ -23,7 +23,7 @@ std::wstring FmtWeekdayCn(int dowMon);             // 周一..
 
 // ---------- 数字格式 ----------
 std::wstring FmtU64(uint64_t v);                   // 1,234,567
-std::wstring FmtPlainU64(uint64_t v);              // 1234567（不加千分位）
+std::wstring FmtPlainU64(uint64_t v);              // 1234567
 std::wstring FmtDist(double meters, int decimals); // 1,234.56
 std::wstring FmtDouble(double v, int decimals);
 
