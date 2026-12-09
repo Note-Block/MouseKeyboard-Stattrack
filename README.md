@@ -41,6 +41,20 @@ Windows 键盘 / 鼠标（数位板）使用统计工具。C++ / Win32 原生实
 
 > 截图使用 `tools/seed_data.py` 生成的演示数据（正式数据已按要求清空）。
 
+## 自定义标题（作者标注）
+
+窗口标题（任务栏按钮、Alt+Tab 同步）是写死的，在 [src/common.h](src/common.h)：
+
+```cpp
+// 原名：MouseKeyboard-Stattrack v1.0.0
+#define APP_TITLE       APP_NAME L" v" APP_VERSION
+
+// 想加作者标注就改成（示例）：
+#define APP_TITLE       APP_NAME L" v" APP_VERSION L": 想说的话"
+```
+
+改完重新编译（VS 里 `Ctrl+Shift+B` 或 `.\build.ps1`）即可，不需要改别的地方。
+
 ## 使用
 
 1. 双击 `MouseKeyboard-Stattrack.exe`（会请求管理员权限，必须同意，否则无法捕获游戏内的键鼠）。

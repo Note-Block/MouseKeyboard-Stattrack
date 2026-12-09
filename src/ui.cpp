@@ -565,7 +565,7 @@ HWND Create(HINSTANCE inst) {
                                 nullptr, inst, nullptr);
     if (!hwnd) return nullptr;
     g_hwnd = hwnd;
-    SetWindowTextW(hwnd, (std::wstring(APP_NAME) + L" v" + APP_VERSION).c_str());
+    SetWindowTextW(hwnd, APP_TITLE);
     // 明确设置窗口图标（任务栏/Alt+Tab）
     HICON big = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 0, 0,
                                   LR_DEFAULTSIZE);

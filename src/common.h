@@ -38,6 +38,13 @@
 #define APP_NAME        L"MouseKeyboard-Stattrack"
 #define APP_NAME_SHORT  L"MKStattrack"
 #define APP_VERSION     L"1.0.0"
+
+// ┌──────────────────────────────────────────────────────────────────────┐
+// │ 标题栏文字就写死在这里（任务栏、Alt+Tab 也用它）                        │
+// │ 想在名字后面加作者标注，把下面这行改成（示例）：                        │
+// │   #define APP_TITLE  APP_NAME L" v" APP_VERSION L": 想说的话"          │
+// └──────────────────────────────────────────────────────────────────────┘
+#define APP_TITLE       APP_NAME L" v" APP_VERSION
 #define APP_CLASS_MAIN  L"MKStat_MainWnd"
 #define APP_CLASS_CAL    L"MKStat_Calendar"
 #define APP_CLASS_SET    L"MKStat_Settings"
