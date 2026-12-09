@@ -111,7 +111,7 @@ src/             源码
   theme.cpp/h    配色、热力渐变、自适应文字色、GDI绘制
   autostart.cpp  任务计划注册
 res/             图标源、清单、资源脚本
-tools/           图标生成、旧数据导入、演示数据、截图/自测脚本
+tools/           图标生成、旧数据导入、演示数据、截图生成
 docs/screens2/   README 用截图
 ```
 
