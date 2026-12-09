@@ -241,6 +241,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
             COLORREF bcolor = theme::Primary;
             DwmSetWindowAttribute(hwnd, 34, &bcolor, sizeof(bcolor));
+            COLORREF capc = theme::Bg;
+            DwmSetWindowAttribute(hwnd, 35, &capc, sizeof(capc));
+            COLORREF txtc = theme::Text;
+            DwmSetWindowAttribute(hwnd, 36, &txtc, sizeof(txtc));
             g_dpi = DpiOf(hwnd);
             g_s = g_dpi / 96.0;
             g_W = S(600);
