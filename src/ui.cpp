@@ -490,6 +490,9 @@ int CurrentPage() { return g_page; }
 void ShowWindow_(bool show) {
     if (!g_hwnd) return;
     if (show) {
+        // 需求：每次打开都回到第一页（总计）
+        g_page = 0;
+        UpdateViewDay();
         ShowWindow(g_hwnd, SW_SHOW);
         ApplyDarkFrame(g_hwnd);
         SetForegroundWindow(g_hwnd);
