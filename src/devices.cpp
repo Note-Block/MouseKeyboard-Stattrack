@@ -26,7 +26,10 @@ std::vector<Slot>              g_slots;
 std::unordered_map<HANDLE, size_t> g_byHandle;
 std::vector<Entry>             g_all;      // 全部 Raw Input 设备
 std::atomic<uint64_t>          g_lastRawTick{0};
+std::atomic<uint64_t>          g_lastTabletTick{0};   // 最近一次「已标记为数位板」的设备活动
 std::atomic<bool>              g_rawMatched{false};
+HWND                           g_notify = nullptr;
+std::unordered_map<std::wstring, std::wstring> g_nameCache; // 设备名缓存，避免反复 CreateFile
 std::wstring                   g_lastActiveName;
 std::mutex                     g_nameMtx;
 int                            g_mapW = 2560, g_mapH = 1440;
@@ -226,13 +229,28 @@ void Init() {
     LogLine(L"devices: %d slots", (int)Snapshot().size());
 }
 
+// 设备名缓存：第一次枚举时打开设备取产品名，之后一直复用，
+// 避免每次热插拔刷新都去 CreateFile（某些驱动上这会阻塞几百毫秒，卡住输入线程）
+const std::wstring& NameFor(const std::wstring& key, const std::wstring& path) {
+    auto it = g_nameCache.find(key);
+    if (it != g_nameCache.end()) return it->second;
+    std::wstring n = FriendlyName(path);
+    if (n.empty()) n = key;
+    return g_nameCache.emplace(key, n).first->second;
+}
+
+void SetNotifyWindow(HWND h) { g_notify = h; }
+
+void RequestRefresh() {
+    if (g_notify) PostMessageW(g_notify, WM_APP_DEV_CHANGE, 0, 0);
+}
+
 void Refresh() {
-    // 枚举
+    uint64_t t0 = NowMs();
     struct Found {
         std::wstring key, name, vid;
         Kind         kind;
         HANDLE       h;
-        bool         pointer;
     };
     std::vector<Found> found;
     std::vector<Entry> all;
@@ -247,7 +265,7 @@ void Refresh() {
                 std::wstring path = GetDevicePath(h);
                 DevInfo di = GetInfo(h);
                 std::wstring key = MakeKey(path);
-                std::wstring name = FriendlyName(path);
+                std::wstring name = NameFor(key, path); // 走缓存，只有新设备才会 CreateFile
                 Kind kind = Classify(di, path);
                 bool pointer = IsPointerDevice(di);
 
@@ -260,7 +278,7 @@ void Refresh() {
                 all.push_back(e);
 
                 if (pointer) {
-                    found.push_back(Found{key, name, VidOf(key), kind, h, true});
+                    found.push_back(Found{key, name, VidOf(key), kind, h});
                 }
             }
         }
@@ -271,6 +289,7 @@ void Refresh() {
         s.entry.online = false;
         s.handle = nullptr;
         s.entry.lastTick = 0;
+        s.entry.kind = Kind::Unknown;   // 重新分类，避免旧的 Mouse 标记残留
     }
     g_byHandle.clear();
     for (auto& f : found) {
@@ -286,6 +305,8 @@ void Refresh() {
         g_byHandle[f.h] = (size_t)(&s - g_slots.data());
     }
     g_all = all;
+    uint64_t ms = NowMs() - t0;
+    if (ms > 150) LogLine(L"device refresh took %llu ms (%d devices)", (unsigned long long)ms, (int)all.size());
 }
 
 void Save() {
@@ -374,6 +395,7 @@ void HandleRawMouse(HANDLE hDevice, USHORT usFlags, LONG dx, LONG dy) {
     g_lastRawTick.store(now, std::memory_order_relaxed);
     g_rawMatched.store(true, std::memory_order_relaxed);
     Slot& s = g_slots[it->second];
+    if (s.entry.isTablet) g_lastTabletTick.store(now, std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> lk2(g_nameMtx);
         if (g_lastActiveName != s.entry.name) g_lastActiveName = s.entry.name;
@@ -427,12 +449,14 @@ void HandleRawMouse(HANDLE hDevice, USHORT usFlags, LONG dx, LONG dy) {
 }
 
 void HandleRawHid(HANDLE hDevice) {
+    // 注意：HID 报告不能刷新 g_lastRawTick（那是「已经由 raw 统计过移动」的标志），
+    // 否则触摸板/数位板的周期上报会让钩子永久不敢计数。
     uint64_t now = NowMs();
-    g_lastRawTick.store(now, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lk(g_mtx);
     auto it = g_byHandle.find(hDevice);
     if (it == g_byHandle.end()) return;
     Slot& s = g_slots[it->second];
+    if (s.entry.isTablet) g_lastTabletTick.store(now, std::memory_order_relaxed);
     s.lastTick = now;
     s.entry.lastTick = now;
 }
@@ -447,13 +471,7 @@ std::wstring LastActiveName() {
 }
 
 bool AnyTabletActive(uint64_t withinMs) {
-    uint64_t now = NowMs();
-    std::lock_guard<std::mutex> lk(g_mtx);
-    for (const auto& s : g_slots) {
-        if (!s.entry.isTablet) continue;
-        if (now - s.lastTick <= withinMs) return true;
-    }
-    return false;
+    return NowMs() - g_lastTabletTick.load(std::memory_order_relaxed) <= withinMs;
 }
 
 void SetMapSize(int w, int h) {

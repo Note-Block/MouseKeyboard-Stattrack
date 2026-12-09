@@ -76,8 +76,11 @@ void AddDistance(double meters) {
 
 // 低层钩子里的兜底：只有 Raw Input 长时间收不到移动事件时才用
 bool RawAlive() { return (NowMs() - devices::LastRawTick()) < 5000; }
-// 只要 Raw Input 曾经成功匹配到物理设备，就不再让钩子统计距离
-bool RawUsable() { return devices::RawMatchedEver(); }
+
+// 物理鼠标的移动会同时产生「raw 事件」和「钩子事件」，二者几乎同时到达。
+// 只要 80ms 内有过一次成功匹配设备的 raw 事件，就认为这段移动已经由 raw 统计过，
+// 钩子不再重复计数；而驱动注入的笔移动（raw 里 hDevice=0，匹配不到设备）不会被误抑制。
+bool RawCovered() { return (NowMs() - devices::LastRawTick()) < 80; }
 
 LRESULT CALLBACK LLKeyboard(int nCode, WPARAM wParam, LPARAM lParam) {
     if (nCode == HC_ACTION && !g_paused.load(std::memory_order_relaxed)) {
@@ -113,7 +116,7 @@ LRESULT CALLBACK LLMouse(int nCode, WPARAM wParam, LPARAM lParam) {
             case WM_MOUSEMOVE: {
                 POINT p = ms->pt;
                 // 正常情况下距离由 Raw Input 按设备统计；这里只做兜底
-                if (!RawUsable() && g_haveLastPt) {
+                if (!RawCovered() && g_haveLastPt) {
                     double dx = (double)(p.x - g_lastPt.x);
                     double dy = (double)(p.y - g_lastPt.y);
                     if (dx != 0.0 || dy != 0.0) {
@@ -181,18 +184,16 @@ void InstallHooks() {
 }
 
 void RegisterRawDevices(HWND target) {
-    RAWINPUTDEVICE rid[5] = {};
-    rid[0].usUsagePage = 0x01; rid[0].usUsage = 0x01; // Pointer
-    rid[1].usUsagePage = 0x01; rid[1].usUsage = 0x02; // Mouse
+    RAWINPUTDEVICE rid[3] = {};
+    rid[0].usUsagePage = 0x01; rid[0].usUsage = 0x02; // Mouse
+    rid[1].usUsagePage = 0x0D; rid[1].usUsage = 0x02; // Pen
     rid[2].usUsagePage = 0x0D; rid[2].usUsage = 0x01; // Digitizer
-    rid[3].usUsagePage = 0x0D; rid[3].usUsage = 0x02; // Pen
-    rid[4].usUsagePage = 0x0D; rid[4].usUsage = 0x05; // Touch Pad
     for (auto& r : rid) {
         r.dwFlags = RIDEV_INPUTSINK | RIDEV_DEVNOTIFY;
         r.hwndTarget = target;
     }
-    if (!RegisterRawInputDevices(rid, 5, sizeof(RAWINPUTDEVICE))) {
-        for (int i = 0; i < 5; ++i) {
+    if (!RegisterRawInputDevices(rid, 3, sizeof(RAWINPUTDEVICE))) {
+        for (int i = 0; i < 3; ++i) {
             if (!RegisterRawInputDevices(&rid[i], 1, sizeof(RAWINPUTDEVICE)))
                 LogLine(L"raw input register failed idx=%d err=%lu", i, GetLastError());
         }
@@ -222,11 +223,13 @@ LRESULT CALLBACK RawWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             break;
         }
         case WM_INPUT_DEVICE_CHANGE: {
-            static uint64_t lastScan = 0;
+            // 绝不能在输入线程里枚举设备：CreateFile 可能阻塞几百毫秒，
+            // 那会把低层钩子一起卡住（表现就是鼠标/笔「不跟手」甚至失效）
+            static uint64_t lastAsk = 0;
             uint64_t now = NowMs();
-            if (now - lastScan > 1500) {
-                lastScan = now;
-                devices::Refresh();
+            if (now - lastAsk > 3000) {
+                lastAsk = now;
+                devices::RequestRefresh();
             }
             break;
         }
@@ -258,7 +261,6 @@ DWORD WINAPI HookThreadProc(LPVOID) {
         LogLine(L"raw input window create failed %lu", GetLastError());
     }
 
-    devices::Refresh();
     InstallHooks();
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     SetEvent(g_hReady);

@@ -248,6 +248,16 @@ static LRESULT CALLBACK FrameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         case WM_APP_SHOW:
             app::ShowMainWindow();
             return 0;
+        case WM_APP_DEV_CHANGE: {
+            // 设备热插拔：在主线程做枚举（不在输入线程里做，避免卡住低层钩子）
+            static uint64_t lastDevScan = 0;
+            uint64_t nowDev = NowMs();
+            if (nowDev - lastDevScan > 1000) {
+                lastDevScan = nowDev;
+                devices::Refresh();
+            }
+            return 0;
+        }
         case WM_ENDSESSION:
             if (wParam) store::SaveAll();
             return 0;
@@ -309,6 +319,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
     g_main = CreateWindowExW(WS_EX_TOOLWINDOW, L"MKStat_FrameWnd", APP_NAME, WS_POPUP, 0, 0, 1, 1,
                              nullptr, nullptr, inst, nullptr);
     if (!g_main) return 1;
+    devices::SetNotifyWindow(g_main);
 
     if (!ui::Create(inst)) return 1;
 

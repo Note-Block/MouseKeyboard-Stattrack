@@ -19,7 +19,9 @@ struct Entry {
     uint64_t     lastTick = 0;      // 最近一次产生移动事件的时刻
 };
 
-void Init();                      // 启动时：读设置 + 枚举
+void Init();                      // 启动时：读设置 + 枚举（主线程）
+void SetNotifyWindow(HWND h);     // 热插拔时通知哪个窗口
+void RequestRefresh();            // 任意线程可调用：投递到主线程刷新
 void Refresh();                   // 重新枚举设备，保留离线条目
 void Save();                      // 把用户选择写回 settings.ini
 
