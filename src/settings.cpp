@@ -1,0 +1,398 @@
+#include "settings.h"
+
+#include "app.h"
+#include "config.h"
+#include "input.h"
+#include "store.h"
+#include "theme.h"
+#include "util.h"
+
+#include <dwmapi.h>
+#pragma comment(lib, "dwmapi.lib")
+
+namespace settings_ui {
+namespace {
+
+struct Field {
+    HWND         edit = nullptr;
+    RECT         rc = {};
+    std::wstring label;
+    int          value = 0;
+    int          minV = 0;
+    int          maxV = 999999;
+};
+
+HWND   g_hwnd = nullptr;
+HWND   g_owner = nullptr;
+Fonts  g_fonts;
+int    g_dpi = 96;
+double g_s = 1.0;
+int    g_W = 600, g_H = 766;
+HBRUSH g_editBrush = nullptr;
+
+std::vector<Field> g_fields;
+std::vector<std::pair<std::wstring, int>> g_mapOptions;
+int    g_mapSel = 0;
+int    g_deviceMode = 0;
+
+RECT g_btnDevice = {}, g_btnMap = {}, g_btnAutostart = {}, g_btnSave = {}, g_btnCancel = {},
+     g_btnOpenDir = {}, g_btnRebuild = {};
+int  g_hover = -1;
+
+std::wstring ModeName(int m) {
+    switch (m) {
+        case 1: return L"强制鼠标";
+        case 2: return L"强制数位板";
+        default: return L"自动识别";
+    }
+}
+
+int S(int v) { return (int)lround(v * g_s); }
+
+void BuildMapOptions() {
+    g_mapOptions.clear();
+    g_mapOptions.push_back({L"主显示器", 0});
+    for (const auto& m : EnumMonitorList()) {
+        wchar_t buf[128];
+        swprintf_s(buf, L"显示器 %d (%d×%d)", m.index, m.rc.right - m.rc.left,
+                   m.rc.bottom - m.rc.top);
+        g_mapOptions.push_back({buf, m.index});
+    }
+    g_mapOptions.push_back({L"全部显示器", -1});
+    g_mapSel = 0;
+    for (int i = 0; i < (int)g_mapOptions.size(); ++i) {
+        if (g_mapOptions[i].second == g_cfg.tabletMap) {
+            g_mapSel = i;
+            break;
+        }
+    }
+}
+
+void Layout() {
+    const int pad = S(26);
+    const int labelX = pad;
+    const int ctlX = pad + S(196);
+    const int ctlW = S(150);
+    const int rowH = S(24);
+
+    int rowY[5] = {S(104), S(140), S(176), S(350), S(386)};
+    const wchar_t* labels[5] = {L"鼠标 DPI", L"数位板宽 (mm)", L"数位板高 (mm)",
+                                L"每天刷新时间 (点)", L"历史保留天数 (0=永久)"};
+    int values[5] = {g_cfg.dpi, (int)lround(g_cfg.tabletWmm), (int)lround(g_cfg.tabletHmm),
+                     g_cfg.dayStartHour, g_cfg.retentionDays};
+    int mins[5] = {10, 10, 10, 0, 0};
+    int maxs[5] = {32000, 5000, 5000, 23, 36500};
+    g_fields.clear();
+    for (int i = 0; i < 5; ++i) {
+        Field f;
+        f.rc = {ctlX, rowY[i], ctlX + ctlW, rowY[i] + rowH};
+        f.label = labels[i];
+        f.value = values[i];
+        f.minV = mins[i];
+        f.maxV = maxs[i];
+        g_fields.push_back(f);
+    }
+    g_btnDevice = {ctlX, S(218), ctlX + S(176), S(218) + S(26)};
+    g_btnMap = {ctlX, S(256), ctlX + S(250), S(256) + S(26)};
+    g_btnOpenDir = {ctlX, S(420), ctlX + S(150), S(420) + S(26)};
+    g_btnRebuild = {ctlX, S(484), ctlX + S(190), S(484) + S(26)};
+    g_btnAutostart = {pad, S(570), pad + S(330), S(570) + S(30)};
+    g_btnSave = {g_W - pad - S(212), g_H - pad - S(34), g_W - pad - S(112), g_H - pad};
+    g_btnCancel = {g_W - pad - S(100), g_btnSave.top, g_W - pad, g_btnSave.bottom};
+    (void)labelX;
+}
+
+void CreateEdits(HWND parent) {
+    for (auto& f : g_fields) {
+        f.edit = CreateWindowExW(0, L"EDIT", L"",
+                                 WS_CHILD | WS_VISIBLE | WS_BORDER | ES_NUMBER | ES_AUTOHSCROLL,
+                                 f.rc.left, f.rc.top, f.rc.right - f.rc.left,
+                                 f.rc.bottom - f.rc.top, parent, nullptr,
+                                 GetModuleHandleW(nullptr), nullptr);
+        if (f.edit) {
+            SendMessageW(f.edit, WM_SETFONT, (WPARAM)g_fonts.body, TRUE);
+            SetWindowTextW(f.edit, std::to_wstring(f.value).c_str());
+        }
+    }
+}
+
+int ReadField(int i) {
+    if (i < 0 || i >= (int)g_fields.size() || !g_fields[i].edit) return 0;
+    wchar_t buf[32] = {};
+    GetWindowTextW(g_fields[i].edit, buf, 32);
+    int v = (int)wcstol(buf, nullptr, 10);
+    if (buf[0] == 0) v = g_fields[i].value;
+    return std::clamp(v, g_fields[i].minV, g_fields[i].maxV);
+}
+
+void DrawButton(HDC dc, const RECT& rc, const std::wstring& text, bool active, bool hover) {
+    COLORREF fill = active ? theme::Mix(theme::Bg, theme::Primary, 0.8)
+                           : theme::Mix(theme::Bg, theme::Primary, 0.30);
+    if (hover) fill = theme::Mix(fill, theme::Text, 0.14);
+    FillRectC(dc, rc, fill);
+    FrameRectC(dc, rc, active ? theme::Text : theme::Border, 1);
+    DrawTextC(dc, text, rc, g_fonts.body, active ? theme::Text : theme::TextDim,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+}
+
+void DrawLabel(HDC dc, int x, int y, const std::wstring& s) {
+    RECT r = {x, y, x + S(600), y + S(24)};
+    DrawTextLeft(dc, s, r, g_fonts.body, theme::Text);
+}
+
+void DrawSmall(HDC dc, int x, int y, const std::wstring& s, COLORREF c = theme::TextDim) {
+    RECT r = {x, y, x + S(720), y + S(20)};
+    DrawTextLeft(dc, s, r, g_fonts.tiny, c);
+}
+
+void DrawHint(HDC dc, int x, int y, const std::wstring& s) {
+    RECT r = {x, y, x + S(400), y + S(22)};
+    DrawTextLeft(dc, s, r, g_fonts.tiny, theme::TextFaint);
+}
+
+void Section(HDC dc, int y, const std::wstring& title) {
+    DrawSmall(dc, S(26), y, title, theme::Text);
+    HLineC(dc, S(26), g_W - S(26), y + S(22), theme::Mix(theme::Bg, theme::Border, 0.35));
+}
+
+void PaintAll(HDC dc) {
+    FillRectC(dc, {0, 0, g_W, g_H}, theme::Bg);
+
+    RECT tr = {S(26), S(14), g_W - S(26), S(50)};
+    DrawTextLeft(dc, L"设置", tr, g_fonts.title, theme::Text);
+    DrawSmall(dc, S(26), S(48), L"MouseKeyboard-Stattrack v" APP_VERSION, theme::TextFaint);
+
+    // ---- 设备与距离换算 ----
+    Section(dc, S(80), L"设备与距离换算");
+    for (int i = 0; i < 3; ++i) DrawLabel(dc, S(26), g_fields[i].rc.top + S(2), g_fields[i].label);
+    DrawHint(dc, S(26) + S(196) + S(158), S(104) + S(3), L"像素 ÷ DPI × 0.0254 = 米");
+    DrawHint(dc, S(26) + S(196) + S(158), S(140) + S(3), L"按板面尺寸换算笔的移动");
+    DrawHint(dc, S(26) + S(196) + S(158), S(176) + S(3), L"数位板有效区域（毫米）");
+
+    DrawLabel(dc, S(26), S(222), L"设备识别");
+    DrawButton(dc, g_btnDevice, ModeName(g_deviceMode), false, g_hover == 1);
+    DrawLabel(dc, S(26), S(260), L"数位板映射到");
+    {
+        std::wstring txt = g_mapOptions.empty() ? L"主显示器" : g_mapOptions[g_mapSel].first;
+        DrawButton(dc, g_btnMap, txt, false, g_hover == 2);
+    }
+    DrawHint(dc, S(26), S(292), L"提示：本程序以管理员权限运行，游戏内也能捕获按键与鼠标/笔的移动");
+
+    // ---- 记录规则 ----
+    Section(dc, S(322), L"记录规则");
+    for (int i = 3; i < 5; ++i) DrawLabel(dc, S(26), g_fields[i].rc.top + S(2), g_fields[i].label);
+    DrawSmall(dc, S(26), S(416), L"数据目录");
+    DrawSmall(dc, S(26), S(438), GetDataDir(), theme::TextFaint);
+    DrawButton(dc, g_btnOpenDir, L"打开数据目录", false, g_hover == 3);
+    DrawLabel(dc, S(26), S(488), L"总计");
+    DrawButton(dc, g_btnRebuild, L"按日文件重算总计", false, g_hover == 4);
+    DrawSmall(dc, S(26), S(514), L"仅在总计异常时使用，会覆盖 total.dat", theme::TextFaint);
+
+    // ---- 启动与运行 ----
+    Section(dc, S(542), L"启动与运行");
+    DrawButton(dc, g_btnAutostart,
+               app::AutostartEnabled() ? L"开机启动：已开启（任务计划 · 管理员 · 高优先级）"
+                                       : L"开机启动：未开启（点击开启）",
+               app::AutostartEnabled(), g_hover == 5);
+    DrawSmall(dc, S(26), S(610), L"以任务计划「" APP_TASK_NAME L"」在登录时以最高权限启动，不会弹出 UAC");
+
+    // ---- 状态 ----
+    auto st = input::Status();
+    std::wstring hooks = st.hooksOK ? L"钩子正常" : L"钩子异常（请重启程序）";
+    std::wstring dev = (st.activeMode == 1) ? L"当前按数位板换算" : L"当前按鼠标换算";
+    DrawSmall(dc, S(26), S(640), L"状态 · " + hooks + L" · " + dev, theme::TextDim);
+    std::wstring tablet = st.tabletName.empty() ? L"未检测到笔设备"
+                                                : L"已检测到笔设备：" + st.tabletName;
+    if (tablet.size() > 74) tablet = tablet.substr(0, 74) + L"…";
+    DrawSmall(dc, S(26), S(660), tablet, theme::TextFaint);
+
+    DrawButton(dc, g_btnSave, L"保存", true, g_hover == 6);
+    DrawButton(dc, g_btnCancel, L"取消", false, g_hover == 7);
+}
+
+int HitTest(POINT pt) {
+    if (PtInRect(&g_btnDevice, pt)) return 1;
+    if (PtInRect(&g_btnMap, pt)) return 2;
+    if (PtInRect(&g_btnOpenDir, pt)) return 3;
+    if (PtInRect(&g_btnRebuild, pt)) return 4;
+    if (PtInRect(&g_btnAutostart, pt)) return 5;
+    if (PtInRect(&g_btnSave, pt)) return 6;
+    if (PtInRect(&g_btnCancel, pt)) return 7;
+    return -1;
+}
+
+void ApplyAndClose() {
+    g_cfg.dpi = ReadField(0);
+    g_cfg.tabletWmm = (double)ReadField(1);
+    g_cfg.tabletHmm = (double)ReadField(2);
+    g_cfg.dayStartHour = ReadField(3);
+    g_cfg.retentionDays = ReadField(4);
+    g_cfg.deviceMode = g_deviceMode;
+    g_cfg.tabletMap = g_mapOptions.empty() ? 0 : g_mapOptions[g_mapSel].second;
+    SaveSettings();
+    app::ApplySettings();
+    DestroyWindow(g_hwnd);
+}
+
+LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+        case WM_CREATE: {
+            BOOL dark = TRUE;
+            DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
+            COLORREF bcolor = theme::Primary;
+            DwmSetWindowAttribute(hwnd, 34, &bcolor, sizeof(bcolor));
+            g_dpi = DpiOf(hwnd);
+            g_s = g_dpi / 96.0;
+            g_W = S(600);
+            g_H = S(766);
+            RECT rc = {0, 0, g_W, g_H};
+            AdjustWindowRectExForDpi(&rc, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, 0, g_dpi);
+            SetWindowPos(hwnd, HWND_TOP, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
+                         SWP_NOMOVE | SWP_NOACTIVATE);
+            CreateFonts(g_fonts, g_dpi);
+            g_editBrush = CreateSolidBrush(RGB(0x22, 0x24, 0x31));
+            g_deviceMode = g_cfg.deviceMode;
+            BuildMapOptions();
+            Layout();
+            CreateEdits(hwnd);
+            return 0;
+        }
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC dc = BeginPaint(hwnd, &ps);
+            BackBuffer bb;
+            if (bb.Begin(hwnd)) {
+                PaintAll(bb.dc);
+                BitBlt(dc, 0, 0, bb.w, bb.h, bb.dc, 0, 0, SRCCOPY);
+                bb.End();
+            }
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_CTLCOLOREDIT: {
+            HDC dc = (HDC)wParam;
+            SetBkColor(dc, RGB(0x22, 0x24, 0x31));
+            SetTextColor(dc, theme::Text);
+            return (LRESULT)g_editBrush;
+        }
+        case WM_MOUSEMOVE: {
+            POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            int h = HitTest(pt);
+            if (h != g_hover) {
+                g_hover = h;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            SetCursor(LoadCursorW(nullptr, h >= 0 ? IDC_HAND : IDC_ARROW));
+            return 0;
+        }
+        case WM_LBUTTONUP: {
+            POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            switch (HitTest(pt)) {
+                case 1:
+                    g_deviceMode = (g_deviceMode + 1) % 3;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                case 2:
+                    if (!g_mapOptions.empty()) g_mapSel = (g_mapSel + 1) % (int)g_mapOptions.size();
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                case 3:
+                    ShellExecuteW(nullptr, L"open", GetDataDir().c_str(), nullptr, nullptr,
+                                  SW_SHOWNORMAL);
+                    return 0;
+                case 4:
+                    store::RebuildTotal();
+                    MessageBoxW(hwnd, L"总计已按日文件重算完成。", APP_NAME,
+                                MB_OK | MB_ICONINFORMATION);
+                    return 0;
+                case 5:
+                    app::ToggleAutostart();
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                case 6:
+                    ApplyAndClose();
+                    return 0;
+                case 7:
+                    DestroyWindow(hwnd);
+                    return 0;
+                default:
+                    break;
+            }
+            return 0;
+        }
+        case WM_KEYDOWN:
+            if (wParam == VK_ESCAPE) {
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            break;
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_DESTROY:
+            DestroyFonts(g_fonts);
+            if (g_editBrush) {
+                DeleteObject(g_editBrush);
+                g_editBrush = nullptr;
+            }
+            if (g_owner) EnableWindow(g_owner, TRUE);
+            g_hwnd = nullptr;
+            return 0;
+        default:
+            break;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+} // namespace
+
+void RegisterClass(HINSTANCE inst) {
+    WNDCLASSEXW wc = {sizeof(wc)};
+    wc.lpfnWndProc = WndProc;
+    wc.hInstance = inst;
+    wc.lpszClassName = APP_CLASS_SET;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hIcon = LoadIconW(inst, L"IDI_APP");
+    wc.style = CS_DROPSHADOW;
+    RegisterClassExW(&wc);
+}
+
+void Open(HWND owner) {
+    if (g_hwnd) {
+        SetForegroundWindow(g_hwnd);
+        return;
+    }
+    g_owner = owner;
+    g_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, APP_CLASS_SET, L"设置",
+                             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT,
+                             S(600), S(766), owner, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!g_hwnd) return;
+
+    RECT orc = {}, wr = {};
+    GetWindowRect(owner, &orc);
+    GetWindowRect(g_hwnd, &wr);
+    int w = wr.right - wr.left, h = wr.bottom - wr.top;
+    int x = orc.left + ((orc.right - orc.left) - w) / 2;
+    int y = orc.top + ((orc.bottom - orc.top) - h) / 2;
+    HMONITOR mon = MonitorFromRect(&orc, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi = {sizeof(mi)};
+    GetMonitorInfoW(mon, &mi);
+    x = std::clamp<int>(x, (int)mi.rcWork.left + 8,
+                        std::max<int>((int)mi.rcWork.left + 8, (int)mi.rcWork.right - w - 8));
+    y = std::clamp<int>(y, (int)mi.rcWork.top + 8,
+                        std::max<int>((int)mi.rcWork.top + 8, (int)mi.rcWork.bottom - h - 8));
+    SetWindowPos(g_hwnd, HWND_TOP, x, y, w, h, SWP_NOACTIVATE);
+    EnableWindow(owner, FALSE);
+    ShowWindow(g_hwnd, SW_SHOW);
+    SetForegroundWindow(g_hwnd);
+}
+
+void Close() {
+    if (g_hwnd) DestroyWindow(g_hwnd);
+}
+
+bool IsOpen() { return g_hwnd != nullptr; }
+
+} // namespace settings_ui

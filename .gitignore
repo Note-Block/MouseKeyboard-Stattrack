@@ -1,0 +1,27 @@
+# 构建产物
+build/
+dist/
+*.obj
+*.pdb
+*.res
+*.ilk
+*.exp
+*.lib
+*.exe
+*.dll
+
+# 运行时数据（含个人统计，不入库）
+data/
+settings.ini
+*.dat
+*.tmp
+
+# 旧版 AHK 工程（本地保留，不入库）
+legacy/
+
+# 编辑器 / 系统
+.vs/
+.vscode/
+*.user
+Thumbs.db
+desktop.ini
