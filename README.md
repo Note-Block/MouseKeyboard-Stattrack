@@ -54,10 +54,31 @@ Windows 键盘 / 鼠标（数位板）使用统计工具。C++ / Win32 原生实
 
 需要 Visual Studio 2022（含“使用 C++ 的桌面开发”工作负载）。
 
+### 方式一：Visual Studio（推荐）
+
+1. 双击 `MouseKeyboard-Stattrack.sln` 用 VS 打开；
+2. 工具栏把配置切到 **Release**、平台 **x64**（想调试就选 **Debug**）；
+3. `Ctrl+Shift+B`（或菜单「生成 → 生成解决方案」）；
+4. 产物：
+   - Release → `dist\MouseKeyboard-Stattrack.exe`（**requireAdministrator**，正式使用）
+   - Debug → `dist\MouseKeyboard-Stattrack-dev.exe`（**asInvoker**，不需要 UAC，方便调试）
+5. 调试时在「项目属性 → 调试 → 命令」里指向上面的 exe 即可（已在 `OutDir` 里生成）。
+
+清单由 `res\app.rc` 按配置内嵌：Debug 定义 `DEVBUILD` → `app_dev.manifest`（asInvoker），Release → `app.manifest`（requireAdministrator）。项目里已加 `/MANIFEST:NO` 关闭链接器自带的清单，避免资源重复。
+
+### 方式二：命令行脚本
+
 ```powershell
 .\build.ps1          # 发布版：requireAdministrator 清单，输出 dist\MouseKeyboard-Stattrack.exe
 .\build.ps1 -Dev     # 调试版：asInvoker 清单（不需要管理员即可运行），输出 dist\...-dev.exe
 .\build.ps1 -Clean   # 清理后重建
+```
+
+也可以直接用 MSBuild：
+
+```powershell
+& "C:\Program Files\Microsoft Visual Studio\2022\*\MSBuild\Current\Bin\MSBuild.exe" `
+    MouseKeyboard-Stattrack.sln /p:Configuration=Release /p:Platform=x64 /m
 ```
 
 图标由 `res/icon.png` 生成：`python tools\make_icon.py` → `res/app.ico`（自动生成 16~256 多尺寸）。

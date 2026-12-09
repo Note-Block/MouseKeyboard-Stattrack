@@ -4,6 +4,13 @@ dist/
 *.obj
 *.pdb
 *.res
+*.iobj
+*.ipdb
+*.tlog
+*.lastbuildstate
+*.recipe
+*.vcxproj.user
+*.sln.docstates
 *.ilk
 *.exp
 *.lib

@@ -237,10 +237,13 @@ void BuildDayCells() {
 void BuildMonthCells() {
     uint32_t today = store::TodayKey();
     uint32_t preview = ui::CurrentDayKey();
-    int ty, tm, td, py, pm, pd;
+    int ty, tm, td;
     SplitDayKey(today, ty, tm, td);
     int pvY = 0, pvM = 0;
-    if (preview != 0) SplitDayKey(preview, pvY, pvM, pd);
+    if (preview != 0) {
+        int pd = 0;
+        SplitDayKey(preview, pvY, pvM, pd);
+    }
     (void)td;
 
     for (int i = 0; i < (int)g_cells.size(); ++i) {
@@ -268,11 +271,14 @@ void BuildMonthCells() {
 void BuildYearCells() {
     uint32_t today = store::TodayKey();
     uint32_t preview = ui::CurrentDayKey();
-    int ty, tm, td, py, pm, pd;
+    int ty, tm, td;
     SplitDayKey(today, ty, tm, td);
     int pvY = 0;
-    if (preview != 0) SplitDayKey(preview, pvY, pm, pd);
-    (void)tm; (void)td; (void)pm; (void)pd;
+    if (preview != 0) {
+        int pm = 0, pd = 0;
+        SplitDayKey(preview, pvY, pm, pd);
+    }
+    (void)tm; (void)td;
 
     for (int i = 0; i < (int)g_cells.size(); ++i) {
         CalCell& c = g_cells[i];
