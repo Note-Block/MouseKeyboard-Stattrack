@@ -2,18 +2,31 @@
 #include "util.h"
 
 // ---------------------------------------------------------------------------
-//  文件格式（每天一个文件，固定大小）
-//    [0..95]   头部：magic/version/dayKey/8 个标量/2 个距离
-//    [96..]    512 个 uint64 键位计数
+//  文件格式（每天一个文件，固定大小 4192 字节）
+//    v2 头部 96 字节：
+//      [0]  magic "MKST"    [4] version=2   [8] dayKey   [12] reserved
+//      [16] keys, lb, rb, mb, back, forward, wheelUp, wheelDown   （8×u64）
+//      [80] moveM (double) [88] reserved2 (double)
+//    [96..]  512 个 uint64 键位计数
+//    兼容读取 v1（两个 double 分别为鼠标/数位板距离，合并求和）
 // ---------------------------------------------------------------------------
 namespace {
 
 constexpr char     MAGIC[4] = {'M', 'K', 'S', 'T'};
-constexpr uint32_t FILE_VERSION = 1;
+constexpr uint32_t FILE_VERSION = 2;
 constexpr size_t   kHeaderSize = 96;
 
 #pragma pack(push, 1)
-struct DiskHeader {
+struct DiskHeaderV2 {
+    char     magic[4];
+    uint32_t version;
+    uint32_t dayKey;
+    uint32_t reserved;
+    uint64_t keys, lb, rb, mb, back, forward, wUp, wDn;
+    double   moveM;
+    double   reserved2;
+};
+struct DiskHeaderV1 {
     char     magic[4];
     uint32_t version;
     uint32_t dayKey;
@@ -22,16 +35,16 @@ struct DiskHeader {
     double   mouseM, penM;
 };
 #pragma pack(pop)
-static_assert(sizeof(DiskHeader) == kHeaderSize, "header layout");
+static_assert(sizeof(DiskHeaderV2) == kHeaderSize, "header layout v2");
+static_assert(sizeof(DiskHeaderV1) == kHeaderSize, "header layout v1");
 
 AtomicCounts g_liveToday;
 AtomicCounts g_liveTotal;
 
-std::map<uint32_t, DaySummary> g_index;       // 只含磁盘上已保存的天
-std::unordered_map<uint32_t, Counts> g_cache; // 按需加载的整日数据
+std::map<uint32_t, DaySummary> g_index;
+std::unordered_map<uint32_t, Counts> g_cache;
 uint32_t g_today = 0;
 uint64_t g_lastSave = 0;
-uint64_t g_lastSignature = 0;
 bool     g_inited = false;
 
 std::wstring FilePathFor(uint32_t dayKey) {
@@ -47,13 +60,14 @@ std::wstring FilePathFor(uint32_t dayKey) {
 }
 
 bool WriteCounts(const std::wstring& path, uint32_t dayKey, const Counts& c) {
-    DiskHeader h = {};
+    DiskHeaderV2 h = {};
     std::memcpy(h.magic, MAGIC, 4);
     h.version = FILE_VERSION;
     h.dayKey = dayKey;
-    h.keys = c.keys; h.lb = c.lb; h.rb = c.rb; h.mb = c.mb; h.x1 = c.x1; h.x2 = c.x2;
+    h.keys = c.keys;
+    h.lb = c.lb; h.rb = c.rb; h.mb = c.mb; h.back = c.back; h.forward = c.forward;
     h.wUp = c.wUp; h.wDn = c.wDn;
-    h.mouseM = c.mouseM; h.penM = c.penM;
+    h.moveM = c.moveM;
 
     const std::wstring tmp = path + L".tmp";
     FILE* f = nullptr;
@@ -68,27 +82,50 @@ bool WriteCounts(const std::wstring& path, uint32_t dayKey, const Counts& c) {
     return true;
 }
 
-bool ReadHeader(const std::wstring& path, DiskHeader& h) {
+// 读取头部并按版本兼容，返回 false 表示非法文件
+bool ReadHeaderAny(const std::wstring& path, DiskHeaderV2& out) {
+    DiskHeaderV1 v1 = {};
     FILE* f = nullptr;
     if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
-    bool ok = fread(&h, sizeof(h), 1, f) == 1 && std::memcmp(h.magic, MAGIC, 4) == 0 &&
-              h.version == FILE_VERSION;
+    size_t got = fread(&v1, sizeof(v1), 1, f);
     fclose(f);
-    return ok;
+    if (got != 1 || std::memcmp(v1.magic, MAGIC, 4) != 0) return false;
+    if (v1.version == 1) {
+        out.magic[0] = 'M'; out.magic[1] = 'K'; out.magic[2] = 'S'; out.magic[3] = 'T';
+        out.version = 1;
+        out.dayKey = v1.dayKey;
+        out.reserved = v1.reserved;
+        out.keys = v1.keys; out.lb = v1.lb; out.rb = v1.rb; out.mb = v1.mb;
+        out.back = v1.x1; out.forward = v1.x2;
+        out.wUp = v1.wUp; out.wDn = v1.wDn;
+        out.moveM = v1.mouseM + v1.penM;
+        out.reserved2 = 0;
+        return true;
+    }
+    if (v1.version != FILE_VERSION) return false;
+    DiskHeaderV2 v2 = {};
+    f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
+    bool ok = fread(&v2, sizeof(v2), 1, f) == 1;
+    fclose(f);
+    if (!ok) return false;
+    out = v2;
+    return true;
 }
 
 bool ReadCounts(const std::wstring& path, Counts& c) {
-    DiskHeader h = {};
+    DiskHeaderV2 h = {};
+    if (!ReadHeaderAny(path, h)) return false;
     FILE* f = nullptr;
     if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
-    bool ok = fread(&h, sizeof(h), 1, f) == 1 && std::memcmp(h.magic, MAGIC, 4) == 0 &&
-              h.version == FILE_VERSION;
-    if (ok) ok = fread(c.kc, sizeof(c.kc), 1, f) == 1;
+    fseek(f, (long)kHeaderSize, SEEK_SET);
+    bool ok = fread(c.kc, sizeof(c.kc), 1, f) == 1;
     fclose(f);
     if (!ok) return false;
-    c.keys = h.keys; c.lb = h.lb; c.rb = h.rb; c.mb = h.mb; c.x1 = h.x1; c.x2 = h.x2;
+    c.keys = h.keys;
+    c.lb = h.lb; c.rb = h.rb; c.mb = h.mb; c.back = h.back; c.forward = h.forward;
     c.wUp = h.wUp; c.wDn = h.wDn;
-    c.mouseM = h.mouseM; c.penM = h.penM;
+    c.moveM = h.moveM;
     return true;
 }
 
@@ -97,12 +134,9 @@ void UpdateIndexFromCounts(uint32_t dayKey, const Counts& c) {
     s.day = dayKey;
     s.keys = c.keys;
     s.clicks = c.clicks();
-    s.mouseM = c.mouseM;
-    s.penM = c.penM;
+    s.moveM = c.moveM;
     g_index[dayKey] = s;
 }
-
-Counts SnapshotLive(const AtomicCounts& a) { return a.Snapshot(); }
 
 } // namespace
 
@@ -115,12 +149,11 @@ void AtomicCounts::Reset() {
     lb.store(0, std::memory_order_relaxed);
     rb.store(0, std::memory_order_relaxed);
     mb.store(0, std::memory_order_relaxed);
-    x1.store(0, std::memory_order_relaxed);
-    x2.store(0, std::memory_order_relaxed);
+    back.store(0, std::memory_order_relaxed);
+    forward.store(0, std::memory_order_relaxed);
     wUp.store(0, std::memory_order_relaxed);
     wDn.store(0, std::memory_order_relaxed);
-    mouseM.store(0.0, std::memory_order_relaxed);
-    penM.store(0.0, std::memory_order_relaxed);
+    moveM.store(0.0, std::memory_order_relaxed);
     for (auto& a : kc) a.store(0, std::memory_order_relaxed);
 }
 
@@ -130,12 +163,11 @@ Counts AtomicCounts::Snapshot() const {
     c.lb = lb.load(std::memory_order_relaxed);
     c.rb = rb.load(std::memory_order_relaxed);
     c.mb = mb.load(std::memory_order_relaxed);
-    c.x1 = x1.load(std::memory_order_relaxed);
-    c.x2 = x2.load(std::memory_order_relaxed);
+    c.back = back.load(std::memory_order_relaxed);
+    c.forward = forward.load(std::memory_order_relaxed);
     c.wUp = wUp.load(std::memory_order_relaxed);
     c.wDn = wDn.load(std::memory_order_relaxed);
-    c.mouseM = mouseM.load(std::memory_order_relaxed);
-    c.penM = penM.load(std::memory_order_relaxed);
+    c.moveM = moveM.load(std::memory_order_relaxed);
     for (int i = 0; i < KEY_SLOTS; ++i) c.kc[i] = kc[i].load(std::memory_order_relaxed);
     return c;
 }
@@ -161,12 +193,11 @@ static void LoadInto(AtomicCounts& a, const Counts& c) {
     a.lb.store(c.lb);
     a.rb.store(c.rb);
     a.mb.store(c.mb);
-    a.x1.store(c.x1);
-    a.x2.store(c.x2);
+    a.back.store(c.back);
+    a.forward.store(c.forward);
     a.wUp.store(c.wUp);
     a.wDn.store(c.wDn);
-    a.mouseM.store(c.mouseM);
-    a.penM.store(c.penM);
+    a.moveM.store(c.moveM);
     for (int i = 0; i < KEY_SLOTS; ++i) a.kc[i].store(c.kc[i]);
 }
 
@@ -179,24 +210,32 @@ static void ScanIndex() {
     do {
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
         std::wstring name = fd.cFileName;
-        if (name.size() != 12) continue; // YYYYMMDD.dat
+        if (name.size() != 12) continue;
         if (name.compare(8, 4, L".dat") != 0) continue;
         bool digits = true;
         for (int i = 0; i < 8; ++i)
             if (name[i] < L'0' || name[i] > L'9') digits = false;
         if (!digits) continue;
         uint32_t key = (uint32_t)wcstoul(name.substr(0, 8).c_str(), nullptr, 10);
-        DiskHeader hd = {};
-        if (!ReadHeader(GetDataDir() + L"\\" + name, hd)) continue;
+        DiskHeaderV2 hd = {};
+        if (!ReadHeaderAny(GetDataDir() + L"\\" + name, hd)) continue;
         DaySummary s;
         s.day = key;
         s.keys = hd.keys;
-        s.clicks = hd.lb + hd.rb + hd.mb + hd.x1 + hd.x2;
-        s.mouseM = hd.mouseM;
-        s.penM = hd.penM;
+        s.clicks = hd.lb + hd.rb + hd.mb + hd.back + hd.forward;
+        s.moveM = hd.moveM;
         g_index[key] = s;
     } while (FindNextFileW(h, &fd));
     FindClose(h);
+}
+
+static void SumInto(Counts& total, const Counts& c) {
+    total.keys += c.keys;
+    total.lb += c.lb; total.rb += c.rb; total.mb += c.mb;
+    total.back += c.back; total.forward += c.forward;
+    total.wUp += c.wUp; total.wDn += c.wDn;
+    total.moveM += c.moveM;
+    for (int i = 0; i < KEY_SLOTS; ++i) total.kc[i] += c.kc[i];
 }
 
 bool Init() {
@@ -209,7 +248,6 @@ bool Init() {
     Counts todayCounts;
     if (ReadCounts(FilePathFor(g_today), todayCounts)) LoadInto(g_liveToday, todayCounts);
 
-    // 总计：优先读 total.dat，否则由所有日文件重建
     g_liveTotal.Reset();
     Counts total;
     if (ReadCounts(FilePathFor(0), total)) {
@@ -217,21 +255,14 @@ bool Init() {
     } else if (!g_index.empty()) {
         for (const auto& kv : g_index) {
             Counts c;
-            if (ReadCounts(FilePathFor(kv.first), c)) {
-                total.keys += c.keys;
-                total.lb += c.lb; total.rb += c.rb; total.mb += c.mb;
-                total.x1 += c.x1; total.x2 += c.x2;
-                total.wUp += c.wUp; total.wDn += c.wDn;
-                total.mouseM += c.mouseM;
-                total.penM += c.penM;
-                for (int i = 0; i < KEY_SLOTS; ++i) total.kc[i] += c.kc[i];
-            }
+            if (ReadCounts(FilePathFor(kv.first), c)) SumInto(total, c);
         }
         LoadInto(g_liveTotal, total);
         WriteCounts(FilePathFor(0), 0, total);
     }
-    LogLine(L"store init: today=%u days=%d totalKeys=%llu", g_today, (int)g_index.size(),
-            (unsigned long long)SnapshotLive(g_liveTotal).keys);
+    LogLine(L"store init: today=%u days=%d totalKeys=%llu totalMove=%.1f", g_today,
+            (int)g_index.size(), (unsigned long long)g_liveTotal.Snapshot().keys,
+            g_liveTotal.Snapshot().moveM);
     ApplyRetention();
     g_lastSave = NowMs();
     return true;
@@ -252,8 +283,6 @@ void SaveAll() {
     g_cache.erase(g_today);
     g_lastSave = NowMs();
 }
-
-bool Dirty() { return NowMs() - g_lastSave > 2000; }
 
 static void Rollover() {
     Counts today = g_liveToday.Snapshot();
@@ -280,7 +309,6 @@ void OnTimer() {
         Rollover();
         if (HWND w = FindWindowW(APP_CLASS_MAIN, nullptr)) PostMessageW(w, WM_APP_ROLLOVER, 0, 0);
     }
-    // 定期落盘（15 秒）
     if (NowMs() - g_lastSave >= 15000) SaveAll();
 }
 
@@ -313,16 +341,14 @@ DaySummary Summary(uint32_t dayKey) {
         Counts c = g_liveTotal.Snapshot();
         s.keys = c.keys;
         s.clicks = c.clicks();
-        s.mouseM = c.mouseM;
-        s.penM = c.penM;
+        s.moveM = c.moveM;
         return s;
     }
     if (dayKey == g_today) {
         Counts c = g_liveToday.Snapshot();
         s.keys = c.keys;
         s.clicks = c.clicks();
-        s.mouseM = c.mouseM;
-        s.penM = c.penM;
+        s.moveM = c.moveM;
         return s;
     }
     auto it = g_index.find(dayKey);
@@ -333,20 +359,17 @@ DaySummary Summary(uint32_t dayKey) {
 DaySummary SummaryRange(uint32_t from, uint32_t to) {
     DaySummary s;
     if (DayKeyDiff(from, to) > 0) std::swap(from, to);
-    // 先查索引区间（跳过今天），再补今天
     for (auto it = g_index.lower_bound(from); it != g_index.end() && it->first <= to; ++it) {
         if (it->first == g_today) continue;
         s.keys += it->second.keys;
         s.clicks += it->second.clicks;
-        s.mouseM += it->second.mouseM;
-        s.penM += it->second.penM;
+        s.moveM += it->second.moveM;
     }
     if (DayKeyDiff(g_today, from) >= 0 && DayKeyDiff(to, g_today) >= 0) {
         DaySummary t = Summary(g_today);
         s.keys += t.keys;
         s.clicks += t.clicks;
-        s.mouseM += t.mouseM;
-        s.penM += t.penM;
+        s.moveM += t.moveM;
     }
     return s;
 }
@@ -357,8 +380,7 @@ DaySummary SummaryAgg(const std::vector<uint32_t>& days) {
         DaySummary t = Summary(d);
         s.keys += t.keys;
         s.clicks += t.clicks;
-        s.mouseM += t.mouseM;
-        s.penM += t.penM;
+        s.moveM += t.moveM;
     }
     return s;
 }
@@ -382,25 +404,10 @@ void RebuildTotal() {
     Counts total;
     for (const auto& kv : g_index) {
         Counts c;
-        if (ReadCounts(FilePathFor(kv.first), c)) {
-            total.keys += c.keys;
-            total.lb += c.lb; total.rb += c.rb; total.mb += c.mb;
-            total.x1 += c.x1; total.x2 += c.x2;
-            total.wUp += c.wUp; total.wDn += c.wDn;
-            total.mouseM += c.mouseM;
-            total.penM += c.penM;
-            for (int i = 0; i < KEY_SLOTS; ++i) total.kc[i] += c.kc[i];
-        }
+        if (ReadCounts(FilePathFor(kv.first), c)) SumInto(total, c);
     }
-    // 加上今天尚未落盘的实时增量
     Counts live = g_liveToday.Snapshot();
-    total.keys += live.keys;
-    total.lb += live.lb; total.rb += live.rb; total.mb += live.mb;
-    total.x1 += live.x1; total.x2 += live.x2;
-    total.wUp += live.wUp; total.wDn += live.wDn;
-    total.mouseM += live.mouseM;
-    total.penM += live.penM;
-    for (int i = 0; i < KEY_SLOTS; ++i) total.kc[i] += live.kc[i];
+    SumInto(total, live);
     LoadInto(g_liveTotal, total);
     WriteCounts(FilePathFor(0), 0, total);
     LogLine(L"rebuild total: keys=%llu", (unsigned long long)total.keys);

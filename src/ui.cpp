@@ -36,7 +36,16 @@ Fonts  g_fonts;
 Geom   g_geom;
 int    g_page = 0;   // 0=总计, 1=今天, 2=昨天 ...
 uint32_t g_viewDay = 0; // 0=总计
-bool   g_tracking = false;
+
+// 翻页加速状态
+struct NavState {
+    std::vector<uint64_t> presses; // 最近的离散按键时刻
+    uint64_t rateStart = 0;        // 达到 6 次/秒 的起始时刻
+    bool     holding = false;
+    uint64_t holdStart = 0;
+    uint64_t lastAuto = 0;
+    int      holdDir = 0;
+} g_nav;
 
 int MaxPage() {
     uint32_t today = store::TodayKey();
@@ -44,8 +53,7 @@ int MaxPage() {
     if (first == 0) first = today;
     int diff = DayKeyDiff(today, first);
     if (diff < 0) diff = 0;
-    int normal = 1 + diff;
-    return std::max(normal, g_page);
+    return 1 + diff;
 }
 
 int KeyCountMax(const Counts& c) {
@@ -126,9 +134,12 @@ void ApplyWindowSize(HWND hwnd) {
 void DrawChip(HDC dc, const RECT& r, const std::wstring& label, const std::wstring& value,
               COLORREF valueColor = theme::Text) {
     int h = r.bottom - r.top;
-    RECT lr = {r.left, r.top + (int)(h * 0.10), r.right, r.top + (int)(h * 0.10) + 16};
+    int labelH = (int)lround(18 * g_geom.s);
+    int valueH = (int)lround(26 * g_geom.s);
+    int top = r.top + (h - (labelH + valueH)) / 2;
+    RECT lr = {r.left, top, r.right, top + labelH};
     DrawTextLeft(dc, label, lr, g_fonts.label, theme::TextDim);
-    RECT vr = {r.left, lr.bottom - 1, r.right, r.bottom - 2};
+    RECT vr = {r.left, top + labelH - (int)lround(2 * g_geom.s), r.right, top + labelH + valueH};
     DrawTextLeft(dc, value, vr, g_fonts.stat, valueColor);
 }
 
@@ -164,46 +175,30 @@ void PaintPanel(HDC dc) {
     VLineC(dc, g.panel.top + (int)lround(14 * g.s), g.panel.bottom - (int)lround(14 * g.s),
            g.date.right, theme::Mix(theme::PanelBg, theme::Border, 0.35));
 
-    // ----- 统计 -----
+    // ----- 统计：一行 9 项，鼠标与数位板合并 -----
     RECT st = g.stats;
-    int rowH = (st.bottom - st.top) / 2;
-    RECT r1 = {st.left, st.top + (int)lround(6 * g.s), st.right, st.top + rowH};
-    RECT r2 = {st.left, st.top + rowH - (int)lround(2 * g.s), st.right, st.bottom};
-
     struct Item { const wchar_t* label; std::wstring value; };
-    Item row1[4] = {
-        {L"鼠标移动", FmtDist(c.mouseM, 2) + L" m"},
-        {L"数位板移动", FmtDist(c.penM, 2) + L" m"},
-        {L"移动合计", FmtDist(c.dist(), 2) + L" m"},
+    Item items[9] = {
+        {L"移动距离", FmtDist(c.moveM, 2) + L" m"},
         {L"键盘敲击", FmtU64(c.keys) + L" 次"},
-    };
-    int w1 = (r1.right - r1.left) / 4;
-    for (int i = 0; i < 4; ++i) {
-        RECT cr = {r1.left + i * w1, r1.top, r1.left + (i + 1) * w1, r1.bottom};
-        if (i > 0) VLineC(dc, cr.top + (int)lround(4 * g.s), cr.bottom - (int)lround(4 * g.s),
-                          cr.left, theme::Mix(theme::PanelBg, theme::Border, 0.20));
-        DrawChip(dc, cr, row1[i].label, row1[i].value,
-                 i == 3 ? theme::Text : theme::Text);
-    }
-
-    Item row2[7] = {
         {L"左键", FmtU64(c.lb) + L" 次"},
         {L"右键", FmtU64(c.rb) + L" 次"},
         {L"中键", FmtU64(c.mb) + L" 次"},
-        {L"后退", FmtU64(c.x1) + L" 次"},
-        {L"前进", FmtU64(c.x2) + L" 次"},
+        {L"后退", FmtU64(c.back) + L" 次"},
+        {L"前进", FmtU64(c.forward) + L" 次"},
         {L"滚轮上", FmtU64(c.wUp) + L" 次"},
         {L"滚轮下", FmtU64(c.wDn) + L" 次"},
     };
-    int w2 = (r2.right - r2.left) / 7;
-    for (int i = 0; i < 7; ++i) {
-        RECT cr = {r2.left + i * w2, r2.top, r2.left + (i + 1) * w2, r2.bottom};
-        if (i > 0) VLineC(dc, cr.top + (int)lround(4 * g.s), cr.bottom - (int)lround(4 * g.s),
-                          cr.left, theme::Mix(theme::PanelBg, theme::Border, 0.20));
-        DrawChip(dc, cr, row2[i].label, row2[i].value);
+    int w = (st.right - st.left) / 9;
+    int cy0 = st.top + (int)lround(8 * g.s);
+    int cy1 = st.bottom - (int)lround(8 * g.s);
+    for (int i = 0; i < 9; ++i) {
+        RECT cr = {st.left + i * w, cy0, st.left + (i + 1) * w, cy1};
+        if (i > 0)
+            VLineC(dc, cr.top + (int)lround(2 * g.s), cr.bottom - (int)lround(2 * g.s), cr.left,
+                   theme::Mix(theme::PanelBg, theme::Border, 0.22));
+        DrawChip(dc, cr, items[i].label, items[i].value);
     }
-
-    HLineC(dc, st.left, st.right, r1.bottom, theme::Mix(theme::PanelBg, theme::Border, 0.14));
 }
 
 void DrawKeyboard(HDC dc) {
@@ -225,6 +220,8 @@ void DrawKeyboard(HDC dc) {
         // 高热键用更亮的灰边框强调，低热键保持暗灰
         COLORREF keyBorder = t > 0.62 ? theme::Border : theme::KeyBorder;
         FrameRectC(dc, rc, keyBorder, 1);
+        COLORREF labelColor = theme::OnFill(fill);
+        COLORREF countColor = cnt ? theme::OnFillDim(fill) : theme::TextFaint;
 
         int h = rc.bottom - rc.top;
         int w = rc.right - rc.left;
@@ -245,14 +242,14 @@ void DrawKeyboard(HDC dc) {
             GetTextExtentPoint32W(ref, label, (int)wcslen(label), &sz);
             SelectObject(ref, old);
         }
-        DrawTextC(dc, label, lr, font, theme::Text,
+        DrawTextC(dc, label, lr, font, labelColor,
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
 
         if (h >= 34) {
             RECT cr = {rc.left + 2, rc.bottom - (int)lround(h * 0.38) - 2, rc.right - 2,
                        rc.bottom - 2};
             std::wstring num = std::to_wstring(cnt);
-            DrawTextC(dc, num, cr, g_fonts.keyCount, cnt ? theme::TextDim : theme::TextFaint,
+            DrawTextC(dc, num, cr, g_fonts.keyCount, countColor,
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
     }
@@ -270,6 +267,75 @@ void UpdateViewDay() {
         g_viewDay = 0;
     } else {
         g_viewDay = DayKeyAddDays(store::TodayKey(), -(g_page - 1));
+    }
+}
+
+// ---------------- 翻页（带长按 / 连按加速，两端停住） ----------------
+void StepPages(int delta) {
+    if (!g_hwnd || delta == 0) return;
+    int maxPage = MaxPage();
+    int page = std::clamp(g_page + delta, 0, maxPage);
+    if (page == g_page) return;
+    g_page = page;
+    UpdateViewDay();
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+
+void StopHold() {
+    g_nav.holding = false;
+    if (g_hwnd) KillTimer(g_hwnd, 3);
+}
+
+// 离散按键：1 秒内 6 次持续 1 秒后，每次翻 2 页并在 2 秒内加到 5 页
+void HandlePageKey(int dir) {
+    uint64_t now = NowMs();
+    auto& ps = g_nav.presses;
+    ps.erase(std::remove_if(ps.begin(), ps.end(),
+                            [now](uint64_t t) { return now - t > 1500; }),
+             ps.end());
+    ps.push_back(now);
+    int recent = 0;
+    for (uint64_t t : ps)
+        if (now - t <= 1000) ++recent;
+    if (recent >= 6) {
+        if (!g_nav.rateStart) g_nav.rateStart = now;
+    } else {
+        g_nav.rateStart = 0;
+    }
+    int pages = 1;
+    if (g_nav.rateStart && now - g_nav.rateStart >= 1000) {
+        double t = std::min(1.0, (now - g_nav.rateStart - 1000) / 2000.0);
+        pages = 2 + (int)lround(3.0 * t); // 2 → 5
+    }
+    StepPages(dir * pages);
+
+    g_nav.holding = true;
+    g_nav.holdStart = now;
+    g_nav.lastAuto = now;
+    g_nav.holdDir = dir;
+    SetTimer(g_hwnd, 3, 16, nullptr);
+}
+
+// 长按：200ms 后开始连翻，4 页/秒起步，2 秒内加速到 10 页/秒
+void TickHold() {
+    if (!g_hwnd) return;
+    if (!g_nav.holding) {
+        KillTimer(g_hwnd, 3);
+        return;
+    }
+    uint64_t now = NowMs();
+    if (!g_nav.presses.empty() && now - g_nav.presses.back() > 600) {
+        g_nav.rateStart = 0;
+        g_nav.presses.clear();
+    }
+    uint64_t held = now - g_nav.holdStart;
+    if (held < 200) return;
+    double t = std::min(1.0, (held - 200) / 2000.0);
+    double rate = 4.0 + 6.0 * t; // 4 → 10 页/秒
+    uint64_t interval = (uint64_t)(1000.0 / rate);
+    if (now - g_nav.lastAuto >= interval) {
+        g_nav.lastAuto = now;
+        StepPages(g_nav.holdDir);
     }
 }
 
@@ -312,31 +378,45 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_TIMER:
             if (wParam == 1) {
                 if (IsWindowVisible(hwnd)) InvalidateRect(hwnd, nullptr, FALSE);
+            } else if (wParam == 3) {
+                TickHold();
             }
             return 0;
         case WM_KEYDOWN: {
+            // 屏蔽系统自动重复：长按节奏由 TickHold 控制
+            if (lParam & (1u << 30)) return 0;
             switch (wParam) {
                 case VK_LEFT:
                 case VK_UP:
-                case VK_PRIOR: Navigate(-1); return 0;
+                case VK_PRIOR: HandlePageKey(-1); return 0;
                 case VK_RIGHT:
                 case VK_DOWN:
-                case VK_NEXT: Navigate(1); return 0;
+                case VK_NEXT: HandlePageKey(1); return 0;
                 case VK_HOME: GoToDay(0); return 0;
-                case VK_END: {
-                    g_page = 1 + DayKeyDiff(store::TodayKey(), store::FirstDayKey());
-                    if (g_page < 1) g_page = 1;
-                    UpdateViewDay();
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                    return 0;
-                }
+                case VK_END: StepPages(INT_MAX / 2); return 0;
                 default: break;
             }
             break;
         }
+        case WM_KEYUP:
+            switch (wParam) {
+                case VK_LEFT:
+                case VK_UP:
+                case VK_PRIOR:
+                case VK_RIGHT:
+                case VK_DOWN:
+                case VK_NEXT: StopHold(); return 0;
+                default: break;
+            }
+            break;
+        case WM_KILLFOCUS:
+            StopHold();
+            g_nav.rateStart = 0;
+            g_nav.presses.clear();
+            return 0;
         case WM_MOUSEWHEEL: {
             int delta = GET_WHEEL_DELTA_WPARAM(wParam);
-            Navigate(delta > 0 ? -1 : 1);
+            StepPages(delta > 0 ? -1 : 1);
             return 0;
         }
         case WM_LBUTTONUP: {
@@ -438,9 +518,7 @@ HWND Create(HINSTANCE inst) {
 void Navigate(int delta) {
     if (!g_hwnd || delta == 0) return;
     int maxPage = MaxPage();
-    int page = g_page + delta;
-    if (page > maxPage) page = 0;
-    if (page < 0) page = maxPage;
+    int page = std::clamp(g_page + delta, 0, maxPage);
     g_page = page;
     UpdateViewDay();
     InvalidateRect(g_hwnd, nullptr, FALSE);

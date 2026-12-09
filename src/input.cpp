@@ -61,8 +61,8 @@ void BumpClick(int which) { // 0 左 1 右 2 中 3 后退 4 前进
         case 0: t.lb.fetch_add(1); a.lb.fetch_add(1); break;
         case 1: t.rb.fetch_add(1); a.rb.fetch_add(1); break;
         case 2: t.mb.fetch_add(1); a.mb.fetch_add(1); break;
-        case 3: t.x1.fetch_add(1); a.x1.fetch_add(1); break;
-        case 4: t.x2.fetch_add(1); a.x2.fetch_add(1); break;
+        case 3: t.back.fetch_add(1); a.back.fetch_add(1); break;
+        case 4: t.forward.fetch_add(1); a.forward.fetch_add(1); break;
         default: break;
     }
 }
@@ -74,17 +74,10 @@ void BumpWheel(bool up) {
     else    { t.wDn.fetch_add(1); a.wDn.fetch_add(1); }
 }
 
-void AddDistance(bool tablet, double meters) {
+void AddDistance(double meters) {
     if (!(meters > 0.0) || !std::isfinite(meters)) return;
-    auto& t = store::LiveToday();
-    auto& a = store::LiveTotal();
-    if (tablet) {
-        t.penM.fetch_add(meters, std::memory_order_relaxed);
-        a.penM.fetch_add(meters, std::memory_order_relaxed);
-    } else {
-        t.mouseM.fetch_add(meters, std::memory_order_relaxed);
-        a.mouseM.fetch_add(meters, std::memory_order_relaxed);
-    }
+    store::LiveToday().moveM.fetch_add(meters, std::memory_order_relaxed);
+    store::LiveTotal().moveM.fetch_add(meters, std::memory_order_relaxed);
 }
 
 bool TabletModeActive() {
@@ -231,7 +224,7 @@ LRESULT CALLBACK LLMouse(int nCode, WPARAM wParam, LPARAM lParam) {
                             meters = std::hypot(dx, dy) / (double)dpi * 0.0254;
                         }
                         // 过滤明显异常（切换分辨率/远程桌面造成的跳变）
-                        if (meters < 50.0) AddDistance(tablet, meters);
+                        if (meters < 50.0) AddDistance(meters);
                     }
                 }
                 g_lastPt = p;

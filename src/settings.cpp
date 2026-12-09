@@ -41,9 +41,9 @@ int  g_hover = -1;
 
 std::wstring ModeName(int m) {
     switch (m) {
-        case 1: return L"强制鼠标";
-        case 2: return L"强制数位板";
-        default: return L"自动识别";
+        case 1: return L"全部按鼠标 DPI";
+        case 2: return L"全部按数位板尺寸";
+        default: return L"自动识别笔输入";
     }
 }
 
@@ -169,7 +169,7 @@ void PaintAll(HDC dc) {
     DrawHint(dc, S(26) + S(196) + S(158), S(140) + S(3), L"按板面尺寸换算笔的移动");
     DrawHint(dc, S(26) + S(196) + S(158), S(176) + S(3), L"数位板有效区域（毫米）");
 
-    DrawLabel(dc, S(26), S(222), L"设备识别");
+    DrawLabel(dc, S(26), S(222), L"移动换算方式");
     DrawButton(dc, g_btnDevice, ModeName(g_deviceMode), false, g_hover == 1);
     DrawLabel(dc, S(26), S(260), L"数位板映射到");
     {
@@ -386,6 +386,12 @@ void Open(HWND owner) {
     SetWindowPos(g_hwnd, HWND_TOP, x, y, w, h, SWP_NOACTIVATE);
     EnableWindow(owner, FALSE);
     ShowWindow(g_hwnd, SW_SHOW);
+    {
+        BOOL dark = TRUE;
+        DwmSetWindowAttribute(g_hwnd, 20, &dark, sizeof(dark));
+        COLORREF bc = theme::Primary;
+        DwmSetWindowAttribute(g_hwnd, 34, &bc, sizeof(bc));
+    }
     SetForegroundWindow(g_hwnd);
 }
 

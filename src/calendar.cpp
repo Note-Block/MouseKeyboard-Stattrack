@@ -7,6 +7,9 @@
 #include "ui.h"
 #include "util.h"
 
+#include <dwmapi.h>
+#pragma comment(lib, "dwmapi.lib")
+
 namespace calendar {
 namespace {
 
@@ -14,7 +17,7 @@ enum class View { Day, Year, YearList };
 
 struct CalCell {
     RECT         rc = {};
-    int          index = -1; // 日=1..31 月=1..12 年=年份
+    int          index = -1;
     bool         inRange = false;
     bool         isToday = false;
     bool         hasData = false;
@@ -22,7 +25,7 @@ struct CalCell {
     double       heat = 0.0;
     uint64_t     keys = 0;
     uint64_t     clicks = 0;
-    double       dist = 0.0;
+    double       moveM = 0.0;
     std::wstring big;
     std::wstring line1;
     std::wstring line2;
@@ -39,7 +42,8 @@ int   g_month = 1;
 int   g_yearTop = 2020;
 int   g_W = 0, g_H = 0;
 
-RECT g_prev = {}, g_next = {}, g_yearText = {}, g_monthText = {}, g_listUp = {}, g_listDown = {};
+RECT g_prev = {}, g_next = {}, g_yearText = {}, g_monthText = {}, g_listUp = {}, g_listDown = {},
+     g_totalBtn = {};
 std::vector<CalCell> g_cells;
 RECT g_weekRow[7] = {};
 bool g_shown = false;
@@ -56,17 +60,16 @@ int CurrentYear() {
 // ---------------- 内容 ----------------
 std::wstring CellLine1(uint64_t keys) { return L"键盘:" + FmtPlainU64(keys) + L"次"; }
 
-std::wstring CellLine2(double dist, uint64_t clicks) {
-    return L"鼠标:" + FmtPlainU64((uint64_t)llround(dist)) + L"m," + FmtPlainU64(clicks) + L"次";
+std::wstring CellLine2(double meters, uint64_t clicks) {
+    return L"鼠标:" + FmtPlainU64((uint64_t)llround(meters)) + L"m," + FmtPlainU64(clicks) + L"次";
 }
 
-// 键盘 60% + 鼠标移动 20% + 鼠标按键 20%，按当前视图的最大值归一
 void FillHeat(std::vector<CalCell>& cells) {
     double maxK = 0, maxD = 0, maxC = 0;
     for (auto& c : cells) {
         if (!c.inRange) continue;
         maxK = std::max(maxK, (double)c.keys);
-        maxD = std::max(maxD, c.dist);
+        maxD = std::max(maxD, c.moveM);
         maxC = std::max(maxC, (double)c.clicks);
     }
     for (auto& c : cells) {
@@ -78,10 +81,10 @@ void FillHeat(std::vector<CalCell>& cells) {
             continue;
         }
         double nk = maxK > 0 ? (double)c.keys / maxK : 0.0;
-        double nd = maxD > 0 ? c.dist / maxD : 0.0;
+        double nd = maxD > 0 ? c.moveM / maxD : 0.0;
         double nc = maxC > 0 ? (double)c.clicks / maxC : 0.0;
         double score = 0.6 * nk + 0.2 * nd + 0.2 * nc;
-        c.hasData = (c.keys + c.clicks) > 0 || c.dist > 0;
+        c.hasData = (c.keys + c.clicks) > 0 || c.moveM > 0;
         if (!c.hasData) score = 0;
         c.heat = std::pow(std::clamp(score, 0.0, 1.0), 0.55);
         if (!c.hasData) {
@@ -95,35 +98,65 @@ int Pad() { return (int)lround(18 * g_s); }
 int HeaderH() { return (int)lround(96 * g_s); }
 int WeekH() { return (int)lround(26 * g_s); }
 
-struct Metrics {
-    int cols = 7, rows = 6;
-    int cellW = 168, cellH = 82, gap = 6;
+struct WorkSize {
+    int w = 2560, h = 1440;
 };
 
+WorkSize GetWorkSize() {
+    RECT orc = {};
+    if (g_owner) GetWindowRect(g_owner, &orc);
+    HMONITOR mon = MonitorFromRect(g_owner ? &orc : nullptr, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi = {sizeof(mi)};
+    GetMonitorInfoW(mon, &mi);
+    WorkSize ws;
+    ws.w = mi.rcWork.right - mi.rcWork.left;
+    ws.h = mi.rcWork.bottom - mi.rcWork.top;
+    return ws;
+}
+
+struct Metrics {
+    int cols = 7, rows = 6;
+    int cellW = 150, cellH = 150, gap = 6;
+};
+
+// 日视图与年视图都用正方形格子，年列表用长条
 Metrics MetricsForView() {
     Metrics m;
+    WorkSize ws = GetWorkSize();
+    int pad = Pad();
+    int gap = (int)lround(6 * g_s);
     switch (g_view) {
-        case View::Day:
+        case View::Day: {
             m.cols = 7;
             m.rows = 6;
-            m.cellW = (int)lround(170 * g_s);
-            m.cellH = (int)lround(82 * g_s);
-            m.gap = (int)lround(6 * g_s);
+            m.gap = gap;
+            int availW = (int)(ws.w * 0.92) - 2 * pad - 6 * m.gap;
+            int availH = (int)(ws.h * 0.90) - 2 * pad - HeaderH() - WeekH();
+            int side = std::min(availW / 7, availH / 6);
+            side = std::clamp(side, (int)lround(96 * g_s), (int)lround(176 * g_s));
+            m.cellW = m.cellH = side;
             break;
-        case View::Year:
+        }
+        case View::Year: {
             m.cols = 4;
             m.rows = 3;
-            m.cellW = (int)lround(284 * g_s);
-            m.cellH = (int)lround(112 * g_s);
             m.gap = (int)lround(10 * g_s);
+            int availW = (int)(ws.w * 0.90) - 2 * pad - 3 * m.gap;
+            int availH = (int)(ws.h * 0.90) - 2 * pad - HeaderH();
+            int side = std::min(availW / 4, availH / 3);
+            side = std::clamp(side, (int)lround(110 * g_s), (int)lround(250 * g_s));
+            m.cellW = m.cellH = side;
             break;
-        case View::YearList:
+        }
+        case View::YearList: {
             m.cols = 1;
             m.rows = YEARLIST_ROWS;
-            m.cellW = (int)lround(430 * g_s);
-            m.cellH = (int)lround(58 * g_s);
-            m.gap = (int)lround(5 * g_s);
+            m.gap = (int)lround(6 * g_s);
+            m.cellW = std::clamp((int)(ws.w * 0.42), (int)lround(400 * g_s),
+                                 (int)lround(680 * g_s));
+            m.cellH = (int)lround(60 * g_s);
             break;
+        }
     }
     return m;
 }
@@ -137,13 +170,17 @@ void ComputeLayout() {
     int extra = (g_view == View::YearList) ? (int)lround(44 * g_s) : 0;
     g_H = top + extra + m.rows * m.cellH + (m.rows - 1) * m.gap + pad + extra;
 
-    g_prev = {pad, pad + (int)lround(22 * g_s), pad + (int)lround(44 * g_s),
-              pad + (int)lround(66 * g_s)};
-    g_next = {g_W - pad - (int)lround(44 * g_s), pad + (int)lround(22 * g_s), g_W - pad,
-              pad + (int)lround(66 * g_s)};
-    g_yearText = {pad + (int)lround(56 * g_s), pad + (int)lround(12 * g_s),
+    int arrowW = (int)lround(40 * g_s);
+    int btnH = (int)lround(34 * g_s);
+    int btnY = pad + (int)lround(24 * g_s);
+    g_prev = {pad, btnY, pad + arrowW, btnY + btnH};
+    g_next = {g_W - pad - arrowW, btnY, g_W - pad, btnY + btnH};
+    int totalW = (int)lround(84 * g_s);
+    g_totalBtn = {g_W - pad - arrowW - (int)lround(12 * g_s) - totalW, btnY,
+                  g_W - pad - arrowW - (int)lround(12 * g_s), btnY + btnH};
+    g_yearText = {pad + (int)lround(52 * g_s), pad + (int)lround(12 * g_s),
                   pad + (int)lround(340 * g_s), pad + (int)lround(38 * g_s)};
-    g_monthText = {pad + (int)lround(56 * g_s), pad + (int)lround(40 * g_s),
+    g_monthText = {pad + (int)lround(52 * g_s), pad + (int)lround(40 * g_s),
                    pad + (int)lround(340 * g_s), pad + (int)lround(82 * g_s)};
 
     for (int i = 0; i < 7; ++i) {
@@ -188,12 +225,12 @@ void BuildDayCells() {
         DaySummary s = store::Summary(key);
         c.keys = s.keys;
         c.clicks = s.clicks;
-        c.dist = s.mouseM + s.penM;
+        c.moveM = s.moveM;
         c.isToday = (key == today);
         c.big = std::to_wstring(dayNo);
         bool future = DayKeyDiff(key, today) > 0;
         c.line1 = future ? std::wstring() : CellLine1(c.keys);
-        c.line2 = future ? std::wstring() : CellLine2(c.dist, c.clicks);
+        c.line2 = future ? std::wstring() : CellLine2(c.moveM, c.clicks);
     }
     FillHeat(g_cells);
 }
@@ -209,12 +246,12 @@ void BuildYearCells() {
         DaySummary s = store::SummaryRange(a, b);
         c.keys = s.keys;
         c.clicks = s.clicks;
-        c.dist = s.mouseM + s.penM;
+        c.moveM = s.moveM;
         wchar_t buf[16];
         swprintf_s(buf, L"%d月", mon);
         c.big = buf;
         c.line1 = CellLine1(c.keys);
-        c.line2 = CellLine2(c.dist, c.clicks);
+        c.line2 = CellLine2(c.moveM, c.clicks);
     }
     FillHeat(g_cells);
 }
@@ -222,17 +259,17 @@ void BuildYearCells() {
 void BuildYearListCells() {
     for (int i = 0; i < (int)g_cells.size(); ++i) {
         CalCell& c = g_cells[i];
-        int year = g_yearTop - i; // 由新到旧
+        int year = g_yearTop - i;
         c.index = year;
         c.inRange = year >= MIN_YEAR;
         c.leftAlign = true;
         DaySummary s = store::SummaryRange(MakeDayKey(year, 1, 1), MakeDayKey(year, 12, 31));
         c.keys = s.keys;
         c.clicks = s.clicks;
-        c.dist = s.mouseM + s.penM;
+        c.moveM = s.moveM;
         c.big = std::to_wstring(year);
         c.line1 = CellLine1(c.keys);
-        c.line2 = CellLine2(c.dist, c.clicks);
+        c.line2 = CellLine2(c.moveM, c.clicks);
     }
     FillHeat(g_cells);
 }
@@ -283,51 +320,62 @@ void DrawArrow(HDC dc, const RECT& rc, bool left, COLORREF color) {
 }
 
 void DrawCell(HDC dc, const CalCell& c) {
-    if (!c.inRange && !c.big.empty()) {
-        // 年列表中超出范围的年份
+    if (!c.inRange) {
+        if (c.index < 0) FrameRectC(dc, c.rc, theme::Mix(theme::Bg, theme::Border, 0.10), 1);
         return;
     }
-    if (c.index < 0) {
-        FrameRectC(dc, c.rc, theme::Mix(theme::Bg, theme::Border, 0.10), 1);
-        return;
-    }
-    FillRectC(dc, c.rc, theme::Heat(c.heat));
+    COLORREF fill = theme::Heat(c.heat);
+    FillRectC(dc, c.rc, fill);
     COLORREF border = c.isToday ? theme::Text : theme::Border;
     if (!c.hasData && !c.isToday) border = theme::Mix(theme::Bg, theme::Border, 0.45);
     FrameRectC(dc, c.rc, border, c.isToday ? 2 : 1);
 
     int h = c.rc.bottom - c.rc.top;
-    COLORREF bigColor = c.hasData ? theme::Text : (c.isToday ? theme::Text : theme::TextFaint);
+    int w = c.rc.right - c.rc.left;
+    COLORREF bigColor = c.hasData ? theme::OnFill(fill)
+                                  : (c.isToday ? theme::OnFill(fill) : theme::TextFaint);
+    COLORREF statColor = theme::OnFillDim(fill);
 
     if (c.leftAlign) {
-        RECT bigRc = {c.rc.left + (int)lround(16 * g_s), c.rc.top + (int)lround(5 * g_s),
-                      c.rc.right - (int)lround(10 * g_s), c.rc.top + (int)lround(5 * g_s) + (int)lround(24 * g_s)};
+        RECT bigRc = {c.rc.left + (int)lround(16 * g_s), c.rc.top + (int)lround(6 * g_s),
+                      c.rc.right - (int)lround(10 * g_s),
+                      c.rc.top + (int)lround(6 * g_s) + (int)lround(26 * g_s)};
         DrawTextLeft(dc, c.big, bigRc, g_fonts.cell, bigColor);
         if (!c.line1.empty()) {
-            RECT l1 = {bigRc.left + (int)lround(90 * g_s), c.rc.top + (int)lround(6 * g_s),
-                       c.rc.right - (int)lround(10 * g_s), c.rc.top + (int)lround(6 * g_s) + (int)lround(20 * g_s)};
+            RECT l1 = {bigRc.left + (int)lround(96 * g_s), c.rc.top + (int)lround(8 * g_s),
+                       c.rc.right - (int)lround(10 * g_s),
+                       c.rc.top + (int)lround(8 * g_s) + (int)lround(21 * g_s)};
             RECT l2 = {l1.left, l1.bottom - (int)lround(1 * g_s), l1.right,
-                       l1.bottom - (int)lround(1 * g_s) + (int)lround(20 * g_s)};
-            DrawTextLeft(dc, c.line1, l1, g_fonts.cellSm, theme::TextDim);
-            DrawTextLeft(dc, c.line2, l2, g_fonts.cellSm, theme::TextDim);
+                       l1.bottom - (int)lround(1 * g_s) + (int)lround(21 * g_s)};
+            DrawTextLeft(dc, c.line1, l1, g_fonts.cellSm, statColor);
+            DrawTextLeft(dc, c.line2, l2, g_fonts.cellSm, statColor);
         }
         return;
     }
 
-    RECT bigRc = {c.rc.left + 4, c.rc.top + (int)lround(h * 0.05), c.rc.right - 4,
-                  c.rc.top + (int)lround(h * 0.05) + (int)lround(h * 0.34)};
-    DrawTextC(dc, c.big, bigRc, g_fonts.cell, bigColor,
+    // 正方形格子：上 1/3 大标题，底部两行统计
+    RECT bigRc = {c.rc.left + 4, c.rc.top + (int)lround(h * 0.08), c.rc.right - 4,
+                  c.rc.top + (int)lround(h * 0.08) + (int)lround(h * 0.30)};
+    DrawTextC(dc, c.big, bigRc, g_fonts.cellBig, bigColor,
               DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
     if (!c.line1.empty()) {
-        int lineH = (int)lround(h * 0.20);
-        RECT l1 = {c.rc.left + (int)lround(7 * g_s), c.rc.bottom - 2 * lineH - (int)lround(3 * g_s),
-                   c.rc.right - (int)lround(4 * g_s), c.rc.bottom - lineH - (int)lround(3 * g_s)};
-        RECT l2 = {l1.left, c.rc.bottom - lineH - (int)lround(3 * g_s), l1.right,
-                   c.rc.bottom - (int)lround(3 * g_s)};
-        DrawTextLeft(dc, c.line1, l1, g_fonts.cellSm, theme::TextDim);
-        DrawTextLeft(dc, c.line2, l2, g_fonts.cellSm, theme::TextDim);
+        int lineH = (int)lround(h * 0.17);
+        RECT l1 = {c.rc.left + (int)lround(8 * g_s), c.rc.bottom - 2 * lineH - (int)lround(6 * g_s),
+                   c.rc.right - (int)lround(6 * g_s), c.rc.bottom - lineH - (int)lround(6 * g_s)};
+        RECT l2 = {l1.left, c.rc.bottom - lineH - (int)lround(6 * g_s), l1.right,
+                   c.rc.bottom - (int)lround(6 * g_s)};
+        DrawTextLeft(dc, c.line1, l1, g_fonts.cellSm, statColor);
+        DrawTextLeft(dc, c.line2, l2, g_fonts.cellSm, statColor);
     }
+    (void)w;
+}
+
+void DrawTotalButton(HDC dc) {
+    FillRectC(dc, g_totalBtn, theme::Mix(theme::Bg, theme::Primary, 0.55));
+    FrameRectC(dc, g_totalBtn, theme::Border, 1);
+    DrawTextC(dc, L"总计", g_totalBtn, g_fonts.cellSm, theme::Text,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 }
 
 void PaintHeader(HDC dc) {
@@ -337,9 +385,9 @@ void PaintHeader(HDC dc) {
                   pad + (int)lround(34 * g_s)};
         DrawTextLeft(dc, L"点击年份查看该年各月统计", t, g_fonts.label, theme::TextDim);
     } else {
-        std::wstring small = (g_view == View::Day) ? (std::to_wstring(g_year) + L"年")
-                                                   : std::wstring(L"返回年份列表");
-        DrawTextLeft(dc, small, g_yearText, g_fonts.label, theme::TextDim);
+        std::wstring smallText = (g_view == View::Day) ? (std::to_wstring(g_year) + L"年")
+                                                          : std::wstring(L"返回年份列表");
+        DrawTextLeft(dc, smallText, g_yearText, g_fonts.label, theme::TextDim);
         std::wstring ms;
         if (g_view == View::Day) {
             ms = std::to_wstring(g_month) + L"月";
@@ -350,6 +398,7 @@ void PaintHeader(HDC dc) {
         DrawArrow(dc, g_prev, true, theme::Text);
         DrawArrow(dc, g_next, false, theme::Text);
     }
+    DrawTotalButton(dc);
     (void)pad;
 }
 
@@ -418,8 +467,7 @@ void ChangeYear(int delta) {
 void PageYearList(int delta) {
     int lo = MIN_YEAR + YEARLIST_ROWS - 1;
     int hi = CurrentYear();
-    int next = g_yearTop + delta;
-    next = std::clamp(next, lo, std::max(lo, hi));
+    int next = std::clamp(g_yearTop + delta, lo, std::max(lo, hi));
     if (next == g_yearTop) return;
     g_yearTop = next;
     BuildContent();
@@ -429,7 +477,8 @@ void PageYearList(int delta) {
 void GotoYearList() {
     int cur = CurrentYear();
     g_view = View::YearList;
-    g_yearTop = std::clamp(g_year + 3, MIN_YEAR + YEARLIST_ROWS - 1, std::max(MIN_YEAR + YEARLIST_ROWS - 1, cur));
+    g_yearTop = std::clamp(g_year + 3, MIN_YEAR + YEARLIST_ROWS - 1,
+                           std::max(MIN_YEAR + YEARLIST_ROWS - 1, cur));
     BuildContent();
     ResizeWindow();
     InvalidateRect(g_hwnd, nullptr, FALSE);
@@ -447,6 +496,11 @@ void GotoDayView() {
     BuildContent();
     ResizeWindow();
     InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+
+void GotoTotal() {
+    CloseInternal();
+    ui::GoToDay(0);
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -492,7 +546,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             break;
         case WM_MOUSEMOVE: {
             POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-            bool hand = false;
+            bool hand = PtInRect(&g_totalBtn, pt) != FALSE;
             if (g_view != View::YearList) {
                 if (PtInRect(&g_prev, pt) || PtInRect(&g_next, pt) || PtInRect(&g_yearText, pt))
                     hand = true;
@@ -507,6 +561,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         case WM_LBUTTONUP: {
             POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            if (PtInRect(&g_totalBtn, pt)) {
+                GotoTotal();
+                return 0;
+            }
             if (g_view == View::YearList) {
                 if (PtInRect(&g_listUp, pt)) { PageYearList(1); return 0; }
                 if (PtInRect(&g_listDown, pt)) { PageYearList(-1); return 0; }
@@ -596,6 +654,12 @@ void Open(HWND owner, uint32_t dayKey) {
     BuildContent();
     ResizeWindow();
     ShowWindow(g_hwnd, SW_SHOW);
+    {
+        BOOL dark = TRUE;
+        DwmSetWindowAttribute(g_hwnd, 20, &dark, sizeof(dark));
+        COLORREF bc = theme::Primary;
+        DwmSetWindowAttribute(g_hwnd, 34, &bc, sizeof(bc));
+    }
     SetForegroundWindow(g_hwnd);
     SetFocus(g_hwnd);
     InvalidateRect(g_hwnd, nullptr, FALSE);

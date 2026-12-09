@@ -40,7 +40,7 @@ void UpdateTrayTip() {
     Counts c;
     store::GetDay(store::TodayKey(), c);
     std::wstring tip = APP_NAME L"\n今日 键盘 " + FmtU64(c.keys) + L" 次 · 移动 " +
-                       FmtDist(c.dist(), 2) + L" m";
+                       FmtDist(c.moveM, 2) + L" m";
     if (input::Paused()) tip = APP_NAME L"\n（已暂停记录）";
     wcsncpy_s(nid.szTip, tip.c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &nid);

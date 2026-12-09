@@ -14,6 +14,6 @@ magic, ver, dk, pad, keys, lb, rb, mb, x1, x2, wu, wd, mm, pm = struct.unpack_fr
 kc = struct.unpack_from("<512Q", blob, 96)
 print(f"file={path} magic={magic} ver={ver} day={dk}")
 print(f"keys={keys} lb={lb} rb={rb} mb={mb} back={x1} forward={x2} wheelUp={wu} wheelDown={wd}")
-print(f"mouseM={mm:.4f} penM={pm:.4f}")
+print(f"moveM={mm:.4f} (reserved={pm:.4f})")
 top = sorted(((v, i) for i, v in enumerate(kc) if v), reverse=True)[:8]
 print("top keys:", [(hex(i), v) for v, i in top])

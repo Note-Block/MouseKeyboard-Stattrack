@@ -19,13 +19,14 @@ void CreateFonts(Fonts& f, int dpi) {
     f.keySm = MakeFont(dpi, 7, false, ui);
     f.keyCount = MakeFont(dpi, 8, false, ui);
     f.cell = MakeFont(dpi, 11, true, ui);
+    f.cellBig = MakeFont(dpi, 20, true, ui);
     f.cellSm = MakeFont(dpi, 8, false, ui);
     f.tiny = MakeFont(dpi, 9, false, ui);
 }
 
 void DestroyFonts(Fonts& f) {
     HFONT* all[] = {&f.title, &f.big, &f.stat, &f.label, &f.body, &f.key,
-                    &f.keySm, &f.keyCount, &f.cell, &f.cellSm, &f.tiny};
+                    &f.keySm, &f.keyCount, &f.cell, &f.cellBig, &f.cellSm, &f.tiny};
     for (HFONT* p : all) {
         if (*p) {
             DeleteObject(*p);
@@ -50,7 +51,28 @@ COLORREF Mix(COLORREF a, COLORREF b, double t) {
 COLORREF Heat(double t, COLORREF cold, COLORREF hot) {
     if (!std::isfinite(t) || t <= 0) return cold;
     if (t >= 1) return hot;
-    return Mix(cold, hot, t);
+    // 先到主色、再到浅蓝，低热度保持暗色
+    if (t < 0.5) return Mix(cold, Primary, t * 2.0);
+    return Mix(Primary, hot, (t - 0.5) * 2.0);
+}
+
+int Luma(COLORREF c) {
+    return (GetRValue(c) * 299 + GetGValue(c) * 587 + GetBValue(c) * 114) / 1000;
+}
+
+// 按填充亮度选文字色：暗底浅字、中亮底近白字、亮底深字，保证任何热度都可读
+COLORREF OnFill(COLORREF fill) {
+    int l = Luma(fill);
+    if (l > 132) return RGB(0x10, 0x12, 0x1c);
+    if (l > 62) return RGB(0xf2, 0xf5, 0xff);
+    return Text;
+}
+
+COLORREF OnFillDim(COLORREF fill) {
+    int l = Luma(fill);
+    if (l > 132) return RGB(0x1e, 0x22, 0x33);
+    if (l > 62) return RGB(0xc9, 0xd4, 0xf2);
+    return TextDim;
 }
 
 } // namespace theme

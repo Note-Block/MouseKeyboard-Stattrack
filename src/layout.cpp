@@ -109,7 +109,7 @@ const std::vector<KeyDef>& Keys() {
         {L"Right", E(0x4D), NavX + 2.0f, 5.0f, 1.0f, 1.0f},
 
         // ---------------- 小键盘 ----------------
-        {L"NumLock", K(0x45), NumX, 1.0f, 1.0f, 1.0f},
+        {L"NumLock", E(0x45), NumX, 1.0f, 1.0f, 1.0f},
         {L"/", E(0x35), NumX + 1.0f, 1.0f, 1.0f, 1.0f},
         {L"*", K(0x37), NumX + 2.0f, 1.0f, 1.0f, 1.0f},
         {L"-", K(0x4A), NumX + 3.0f, 1.0f, 1.0f, 1.0f},

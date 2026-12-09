@@ -2,28 +2,28 @@
 #include "common.h"
 #include "config.h"
 
+// 鼠标与数位板合并统计：只有一个移动距离 moveM
 struct Counts {
     uint64_t keys = 0;
-    uint64_t lb = 0, rb = 0, mb = 0, x1 = 0, x2 = 0;
+    uint64_t lb = 0, rb = 0, mb = 0, back = 0, forward = 0;
     uint64_t wUp = 0, wDn = 0;
-    double   mouseM = 0.0, penM = 0.0;
+    double   moveM = 0.0;
     uint64_t kc[KEY_SLOTS] = {};
 
-    uint64_t clicks() const { return lb + rb + mb + x1 + x2; }
-    double   dist() const { return mouseM + penM; }
+    uint64_t clicks() const { return lb + rb + mb + back + forward; }
     void     clear() { std::memset(this, 0, sizeof(*this)); }
 };
 
 struct DaySummary {
     uint32_t day = 0;
     uint64_t keys = 0, clicks = 0;
-    double   mouseM = 0.0, penM = 0.0;
+    double   moveM = 0.0;
 };
 
 // 只有钩子线程写、主线程读，全部用 relaxed 原子量
 struct AtomicCounts {
-    std::atomic<uint64_t> keys{0}, lb{0}, rb{0}, mb{0}, x1{0}, x2{0}, wUp{0}, wDn{0};
-    std::atomic<double>   mouseM{0.0}, penM{0.0};
+    std::atomic<uint64_t> keys{0}, lb{0}, rb{0}, mb{0}, back{0}, forward{0}, wUp{0}, wDn{0};
+    std::atomic<double>   moveM{0.0};
     std::atomic<uint64_t> kc[KEY_SLOTS];
 
     AtomicCounts();
@@ -37,7 +37,6 @@ bool Init();
 void Shutdown();
 void OnTimer();     // 每秒调用：换日检测 + 定期落盘
 void SaveAll();
-bool Dirty();       // 是否有未保存数据（粗略：距上次保存有增量）
 
 uint32_t TodayKey();
 uint32_t FirstDayKey();
