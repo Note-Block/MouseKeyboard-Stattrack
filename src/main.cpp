@@ -17,7 +17,6 @@ HWND  g_main = nullptr;
 HICON g_iconBig = nullptr;
 HICON g_iconSmall = nullptr;
 bool  g_trayAdded = false;
-bool  g_pendingClick = false; // 托盘单击等待双击判定
 bool  g_autostart = false;
 UINT  g_msgTaskbarCreated = 0;
 HANDLE g_mutex = nullptr;
@@ -108,7 +107,12 @@ namespace app {
 HWND MainWindow() { return g_main; }
 
 void ShowMainWindow() {
-    if (!g_main) return;
+    HWND w = ui::Window();
+    if (!w) return;
+    if (IsWindowVisible(w) && !IsIconic(w)) {
+        SetForegroundWindow(w); // 已经打开：只放到前面，不重置页码
+        return;
+    }
     ui::ShowWindow_(true);
 }
 
@@ -186,7 +190,7 @@ static LRESULT CALLBACK FrameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
     switch (msg) {
         case WM_COMMAND: {
             switch (LOWORD(wParam)) {
-                case ID_SHOW: app::ToggleMainWindow(); return 0;
+                case ID_SHOW: app::ShowMainWindow(); return 0;
                 case ID_RESET_PAGE: ui::ResetFirstPage(); app::ShowMainWindow(); return 0;
                 case ID_SETTINGS: app::OpenSettings(); return 0;
                 case ID_PAUSE: {
@@ -202,19 +206,15 @@ static LRESULT CALLBACK FrameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             }
             break;
         }
+
         case WM_APP_TRAY: {
             UINT evt = LOWORD(lParam);
             switch (evt) {
                 case NIN_SELECT:
                 case NIN_KEYSELECT:
                 case WM_LBUTTONUP:
-                    // 等一个双击时间再决定：是单击（切换）还是双击（打开）
-                    g_pendingClick = true;
-                    SetTimer(hwnd, 4, GetDoubleClickTime(), nullptr);
-                    return 0;
                 case WM_LBUTTONDBLCLK:
-                    KillTimer(hwnd, 4);
-                    g_pendingClick = false;
+                    // 单击、双击都只负责“打开”，不再切换隐藏
                     app::ShowMainWindow();
                     return 0;
                 case WM_RBUTTONUP:
@@ -226,14 +226,6 @@ static LRESULT CALLBACK FrameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             }
         }
         case WM_TIMER:
-            if (wParam == 4) {
-                KillTimer(hwnd, 4);
-                if (g_pendingClick) {
-                    g_pendingClick = false;
-                    app::ToggleMainWindow();
-                }
-                return 0;
-            }
             if (wParam == 2) {
                 store::OnTimer();
                 static int tipTick = 0;
