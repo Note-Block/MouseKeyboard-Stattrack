@@ -24,6 +24,7 @@ std::atomic<int>      g_activeMode{0};     // 0 鼠标 1 数位板
 std::wstring          g_tabletName;        // 受 g_devMutex 保护
 std::mutex            g_devMutex;
 std::unordered_set<HANDLE> g_penDevices;
+std::atomic<int>      g_penCount{0};
 
 // ---- 钩子/线程 ----
 HHOOK  g_hKb = nullptr;
@@ -147,6 +148,7 @@ void ScanDevices() {
         g_penDevices = pens;
         if (!penName.empty()) g_tabletName = penName;
     }
+    g_penCount.store((int)pens.size(), std::memory_order_relaxed);
     LogLine(L"raw devices: %u total, %d pen-like: %ls", got, (int)pens.size(), penNames.c_str());
 }
 
@@ -205,7 +207,14 @@ LRESULT CALLBACK LLMouse(int nCode, WPARAM wParam, LPARAM lParam) {
                     double dx = (double)(p.x - g_lastPt.x);
                     double dy = (double)(p.y - g_lastPt.y);
                     if (dx != 0.0 || dy != 0.0) {
+                        bool injected = (ms->flags & LLMHF_INJECTED) != 0;
                         bool tablet = TabletModeActive();
+                        // 笔的移动会被系统标记为注入事件；在“自动识别”且系统里确实有笔设备时，
+                        // 注入的鼠标移动按数位板换算，避免笔移动被算成鼠标。
+                        if (!tablet && g_cfgMode.load(std::memory_order_relaxed) == 0 &&
+                            injected && g_penCount.load(std::memory_order_relaxed) > 0) {
+                            tablet = true;
+                        }
                         g_activeMode.store(tablet ? 1 : 0, std::memory_order_relaxed);
                         double meters = 0.0;
                         if (tablet) {
