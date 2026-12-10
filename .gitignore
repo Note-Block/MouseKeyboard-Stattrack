@@ -32,3 +32,6 @@ legacy/
 *.user
 Thumbs.db
 desktop.ini
+
+# 问题
+issues/
