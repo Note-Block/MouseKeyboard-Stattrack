@@ -1,27 +1,53 @@
 #pragma once
 #include "common.h"
 
-// ---------------------------------------------------------------------------
-//  主题色
-// ---------------------------------------------------------------------------
 namespace theme {
 
+struct Palette {
+    COLORREF primary = RGB(0x29, 0x35, 0x5a); // 主题色
+    COLORREF hot     = RGB(0x6d, 0x8f, 0xf2); // 高亮色
+    COLORREF bg      = RGB(0x1a, 0x1b, 0x26); // 低光色
+    COLORREF border  = RGB(0xa9, 0xaf, 0xcd); // 边框色
+};
+
+Palette DefaultPalette();
+void    SetPalette(const Palette& p);  // 重算所有派生色
+const Palette& CurrentPalette();
+
 // 基础色
-inline constexpr COLORREF Bg        = RGB(0x1a, 0x1b, 0x26); // 暗色背景
-inline constexpr COLORREF Primary   = RGB(0x29, 0x35, 0x5a); // 主色
-inline constexpr COLORREF Border    = RGB(0xa9, 0xaf, 0xcd); // 灰色边线
+extern COLORREF Bg;
+extern COLORREF Primary;
+extern COLORREF Border;
+extern COLORREF Hot;
 
 // 派生色
-inline constexpr COLORREF PanelBg   = RGB(0x15, 0x16, 0x1e);
-inline constexpr COLORREF Text      = RGB(0xcd, 0xd2, 0xe6);
-inline constexpr COLORREF TextDim   = RGB(0x7c, 0x84, 0xa8);
-inline constexpr COLORREF TextFaint = RGB(0x45, 0x4b, 0x68);
-inline constexpr COLORREF KeyBorder = RGB(0x6c, 0x74, 0x96); // 键位边线
-inline constexpr COLORREF Hover     = RGB(0x33, 0x3a, 0x55);
-inline constexpr COLORREF Hot       = RGB(0x6d, 0x8f, 0xf2); // 热力图最亮
+extern COLORREF PanelBg;
+extern COLORREF Text;
+extern COLORREF TextDim;
+extern COLORREF TextFaint;
+extern COLORREF KeyBorder;
+extern COLORREF Hover;
 
-COLORREF Mix(COLORREF a, COLORREF b, double t);                     // t=0→a, 1→b
-COLORREF Heat(double t, COLORREF cold = Bg, COLORREF hot = Hot); // 热力色
+// ---- 热力图渐变 ----
+// mid：该色标与下一个色标之间的"过渡中点"
+struct HeatStop {
+    double   pos = 0.0;   // 0..1
+    COLORREF color = 0;
+    double   mid = 0.5;
+};
+struct HeatGradient {
+    std::vector<HeatStop> colors;
+};
+
+HeatGradient DefaultHeatGradient();      // 高光色(热) → 低光色(冷)，不透明度 100%
+void         SetHeatGradient(const HeatGradient& g);
+HeatGradient CurrentHeatGradient();      // 排序过的拷贝
+void         LoadHeatGradient();         // 从 settings.ini 的 [heat] 读取
+void         SaveHeatGradient();
+
+COLORREF Mix(COLORREF a, COLORREF b, double t);   // t=0→a, 1→b
+COLORREF Heat(double t);                          // 0=最冷 1=最热，按渐变取样
+COLORREF HeatAt(double pos);                      // pos 0=最热 1=最冷（编辑器用）
 int      Luma(COLORREF c);              // 亮度 0..255
 COLORREF OnFill(COLORREF fill);         // 填充色上的主文字色
 COLORREF OnFillDim(COLORREF fill);      // 填充色上的次要文字色

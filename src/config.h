@@ -1,5 +1,6 @@
 #pragma once
 #include "common.h"
+#include "theme.h"
 
 struct Settings {
     int    dpi = 800;          // 鼠标 DPI（像素→米）
@@ -12,7 +13,13 @@ struct Settings {
     int    paused = 0;         // 暂停记录
     int    firstRunDone = 0;   // 首次运行提示是否已看过
     int    winX = INT_MIN, winY = INT_MIN; // 主窗口位置
+    int    winScale = 100;                 // 主窗口缩放百分比（50~200）
     int    autoInstallTask = 1;            // 启动时自动注册开机启动任务（仅当任务不存在）
+    // 外观配色（0xRRGGBB 形式存盘，见 theme::Palette）
+    int    themePrimary = 0x29355a;   // 主题色
+    int    themeHot     = 0x6d8ff2;   // 高亮色
+    int    themeBg      = 0x1a1b26;   // 低光色（底色）
+    int    themeBorder  = 0xa9afcd;   // 边框色
 };
 
 extern Settings g_cfg;
@@ -31,3 +38,4 @@ struct MonitorInfo {
 };
 std::vector<MonitorInfo> EnumMonitorList();
 RECT MapRectForTablet(int tabletMap); // 数位板映射到的显示区域（桌面坐标）
+theme::Palette PaletteFromSettings(); // 把 g_cfg 里的配色取出来

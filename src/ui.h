@@ -9,6 +9,8 @@ void   GoToDay(uint32_t dayKey);
 void   ResetFirstPage();
 void   Repaint();
 void   Relayout();
+void   SetUserScale(double s);  // 0.5~2.0，同时写回 g_cfg.winScale
+double UserScale();
 void   OnDayRollover();
 uint32_t CurrentDayKey();
 int    CurrentPage();

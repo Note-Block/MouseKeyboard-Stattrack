@@ -82,36 +82,65 @@ std::wstring FmtKm(double meters) {
 }
 
 // ---------------- 布局 ----------------
-void ComputeGeom(HWND hwnd) {
-    Geom g;
-    UINT dpi = GetDpiForWindow(hwnd);
-    if (dpi == 0) dpi = 96;
-    g.dpi = (int)dpi;
-    g.s = dpi / 96.0;
-    g.pad = (int)lround(18 * g.s);
-    g.panelH = (int)lround(120 * g.s);
-    g.gapPanel = (int)lround(12 * g.s);
 
+constexpr double kBaseKey    = 64.0;  // 键帽边长基准
+constexpr double kBasePanelH = 120.0; // 顶部信息栏高度基准
+constexpr double kBasePad    = 18.0;  // 外边距基准
+constexpr double kBaseGap    = 12.0;  // 信息栏与键盘间距基准
+constexpr double kMinScale   = 0.5;   // 拖动缩小下限：50%
+constexpr double kMaxScale   = 2.0;   // 拖动放大上限：200%
+
+double g_userScale = 1.0;             // 用户缩放（1.0 = 默认大小，持久化）
+bool   g_layoutReady = false;         // 创建期忽略 WM_SIZE，避免默认尺寸被改写
+
+int GeomWidthAt(double s) {
+    int pad = (int)lround(kBasePad * s);
+    int key = std::max(8, (int)lround(kBaseKey * s));
+    int gap = std::max(2, (int)lround(key * 0.13));
+    return 2 * pad + kbl::Cols * key + (kbl::Cols - 1) * gap;
+}
+
+int GeomHeightAt(double s) {
+    int pad = (int)lround(kBasePad * s);
+    int key = std::max(8, (int)lround(kBaseKey * s));
+    int gap = std::max(2, (int)lround(key * 0.13));
+    return 2 * pad + (int)lround(kBasePanelH * s) + (int)lround(kBaseGap * s) +
+           kbl::Rows * key + (kbl::Rows - 1) * gap;
+}
+
+// 当前显示器下允许的最大缩放（含 DPI 因子的 s），避免窗口超出屏幕
+double FitScaleLimit(HWND hwnd) {
     HMONITOR mon = MonitorFromWindow(hwnd ? hwnd : GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO mi = {sizeof(mi)};
-    GetMonitorInfoW(mon, &mi);
-    int workW = mi.rcWork.right - mi.rcWork.left;
-    int workH = mi.rcWork.bottom - mi.rcWork.top;
+    if (!GetMonitorInfoW(mon, &mi)) return kMaxScale;
+    double workW = std::max<int>(1, mi.rcWork.right - mi.rcWork.left);
+    double workH = std::max<int>(1, mi.rcWork.bottom - mi.rcWork.top);
+    double limW = workW * 0.98 / std::max(1, GeomWidthAt(1.0));
+    double limH = workH * 0.96 / std::max(1, GeomHeightAt(1.0));
+    return std::min(limW, limH);
+}
 
-    int best = (int)lround(56 * g.s);
-    for (int k = (int)lround(64 * g.s); k >= (int)lround(28 * g.s); --k) {
-        int gap = std::max(2, (int)lround(k * 0.13));
-        int tw = 2 * g.pad + kbl::Cols * k + (kbl::Cols - 1) * gap;
-        int th = 2 * g.pad + g.panelH + g.gapPanel + kbl::Rows * k + (kbl::Rows - 1) * gap;
-        if (tw <= workW * 0.96 && th <= workH * 0.94) {
-            best = k;
-            break;
-        }
-    }
-    g.key = best;
+void ComputeGeom(HWND hwnd) {
+    UINT dpi = GetDpiForWindow(hwnd);
+    if (dpi == 0) dpi = 96;
+    double dpiScale = dpi / 96.0;
+
+    // 目标缩放 = DPI × 用户缩放，再受显示器可用区域限制
+    double s = dpiScale * g_userScale;
+    double fit = FitScaleLimit(hwnd);
+    if (s > fit) s = fit;
+    if (s < dpiScale * kMinScale) s = dpiScale * kMinScale;
+
+    Geom g;
+    g.dpi = (int)dpi;
+    g.s = s;
+    g.pad = (int)lround(kBasePad * s);
+    g.panelH = (int)lround(kBasePanelH * s);
+    g.gapPanel = (int)lround(kBaseGap * s);
+    g.key = std::max(8, (int)lround(kBaseKey * s));
     g.gap = std::max(2, (int)lround(g.key * 0.13));
-    g.W = 2 * g.pad + kbl::Cols * g.key + (kbl::Cols - 1) * g.gap;
-    g.H = 2 * g.pad + g.panelH + g.gapPanel + kbl::Rows * g.key + (kbl::Rows - 1) * g.gap;
+    g.W = GeomWidthAt(s);
+    g.H = GeomHeightAt(s);
 
     g.panel = {g.pad, g.pad, g.W - g.pad, g.pad + g.panelH};
     int dateW = (int)lround(232 * g.s);
@@ -132,7 +161,6 @@ void ComputeGeom(HWND hwnd) {
                             g.cellC.left + (c + 1) * cw, g.cellC.top + (r + 1) * rh};
         }
     }
-    // 设置 / 总计：同一格内并排两个按钮
     {
         const RECT& area = g.grid[0][3];
         int gap = (int)lround(6 * g.s);
@@ -159,14 +187,48 @@ void ComputeGeom(HWND hwnd) {
     }
     g_geom = g;
 }
+bool   g_syncingSize = false;         // 防止 WM_SIZE 里再次 SetWindowPos 造成递归
+
+// 把窗口尺寸对齐到当前几何尺寸（差 1~2px 就补一下），
+// 这样“设置保存”后重算布局时窗口不会跳一格
+void EnsureWindowSizeMatches() {
+    if (!g_hwnd || g_syncingSize) return;
+    RECT rc = {0, 0, g_geom.W, g_geom.H};
+    DWORD style = (DWORD)GetWindowLongPtrW(g_hwnd, GWL_STYLE);
+    DWORD ex = (DWORD)GetWindowLongPtrW(g_hwnd, GWL_EXSTYLE);
+    AdjustWindowRectExForDpi(&rc, style, FALSE, ex, g_geom.dpi);
+    int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    RECT wr = {};
+    GetWindowRect(g_hwnd, &wr);
+    if (std::abs((wr.right - wr.left) - w) <= 2 && std::abs((wr.bottom - wr.top) - h) <= 2) return;
+    g_syncingSize = true;
+    SetWindowPos(g_hwnd, nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    g_syncingSize = false;
+}
+
+int    g_fontDpi = 0;   // 当前字体对应的有效 DPI（DPI × 用户缩放）
+
+// 字体按“有效缩放”创建：窗口缩小时字号一起变小，
+// 否则文字会撑破格子、按键次数被裁掉
+void EnsureFonts() {
+    int fdpi = (int)lround(96.0 * g_geom.s);
+    fdpi = std::clamp(fdpi, 48, 480);
+    if (fdpi == g_fontDpi) return;
+    CreateFonts(g_fonts, fdpi);
+    g_fontDpi = fdpi;
+}
 
 void ApplyWindowSize(HWND hwnd) {
     RECT rc = {0, 0, g_geom.W, g_geom.H};
     DWORD style = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE);
     DWORD ex = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     AdjustWindowRectExForDpi(&rc, style, FALSE, ex, g_geom.dpi);
-    SetWindowPos(hwnd, nullptr, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
-                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    // 已经差不多大就不动，避免“设置保存”时因为 1~2px 取整而跳一下
+    RECT wr = {};
+    GetWindowRect(hwnd, &wr);
+    if (std::abs((wr.right - wr.left) - w) <= 3 && std::abs((wr.bottom - wr.top) - h) <= 3) return;
+    SetWindowPos(hwnd, nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 // ---------------- 绘制 ----------------
@@ -313,7 +375,8 @@ void DrawKeyboard(HDC dc) {
         DrawTextC(dc, label, lr, font, labelColor,
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
 
-        if (h >= 34) {
+        // 次数文字的行高门槛按缩放走，否则窗口一小就被判定为“放不下”而整片消失
+        if (h >= (int)lround(34 * g_geom.s)) {
             RECT cr = {rc.left + 2, rc.bottom - (int)lround(h * 0.38) - 2, rc.right - 2,
                        rc.bottom - 2};
             DrawTextC(dc, std::to_wstring(cnt), cr, g_fonts.keyCount, countColor,
@@ -419,8 +482,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE: {
             ApplyDarkFrame(hwnd);
-            CreateFonts(g_fonts, DpiOf(hwnd));
             ComputeGeom(hwnd);
+            EnsureFonts();
             ApplyWindowSize(hwnd);
             SetTimer(hwnd, 1, 1000, nullptr);
             return 0;
@@ -508,16 +571,92 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         case WM_DPICHANGED: {
             RECT* pr = (RECT*)lParam;
-            SetWindowPos(hwnd, nullptr, pr->left, pr->top, pr->right - pr->left,
-                         pr->bottom - pr->top, SWP_NOZORDER | SWP_NOACTIVATE);
-            CreateFonts(g_fonts, DpiOf(hwnd));
+            // 只接受系统建议的位置，尺寸按“保持用户缩放”重算，避免跨屏时突然变大变小
+            SetWindowPos(hwnd, nullptr, pr->left, pr->top, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             ComputeGeom(hwnd);
+            EnsureFonts();
             ApplyWindowSize(hwnd);
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
+        case WM_GETMINMAXINFO: {
+            // 最小尺寸 = 50% 缩放
+            auto* mmi = (MINMAXINFO*)lParam;
+            UINT dpi = GetDpiForWindow(hwnd);
+            if (dpi == 0) dpi = 96;
+            DWORD style = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE);
+            DWORD exs = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            RECT fr = {0, 0, 100, 100};
+            AdjustWindowRectExForDpi(&fr, style, FALSE, exs, dpi);
+            int extraW = (fr.right - fr.left) - 100;
+            int extraH = (fr.bottom - fr.top) - 100;
+            double s = (dpi / 96.0) * kMinScale;
+            mmi->ptMinTrackSize.x = GeomWidthAt(s) + extraW;
+            mmi->ptMinTrackSize.y = GeomHeightAt(s) + extraH;
+            return 0;
+        }
+        case WM_SIZE: {
+            if (wParam == SIZE_MINIMIZED) return 0;
+            if (!g_layoutReady) return 0;
+            int cw = (int)LOWORD(lParam);
+            UINT dpi = GetDpiForWindow(hwnd);
+            if (dpi == 0) dpi = 96;
+            if (cw > 100) {
+                double want = cw / (double)std::max(1, GeomWidthAt(1.0)) / (dpi / 96.0);
+                g_userScale = std::clamp(want, kMinScale, kMaxScale);
+                g_cfg.winScale = (int)lround(g_userScale * 100.0);
+                ComputeGeom(hwnd);
+                EnsureFonts();
+            }
+            EnsureWindowSizeMatches();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        case WM_SIZING: {
+            // 拖边框：按宽度换算缩放并保持比例，高度由布局决定
+            RECT* pr = (RECT*)lParam;
+            UINT dpi = GetDpiForWindow(hwnd);
+            if (dpi == 0) dpi = 96;
+            DWORD style = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE);
+            DWORD exs = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            RECT fr = {0, 0, 100, 100};
+            AdjustWindowRectExForDpi(&fr, style, FALSE, exs, dpi);
+            int extraW = (fr.right - fr.left) - 100;
+            int extraH = (fr.bottom - fr.top) - 100;
+
+            int clientW = (pr->right - pr->left) - extraW;
+            double want = clientW / (double)std::max(1, GeomWidthAt(1.0)) / (dpi / 96.0);
+            g_userScale = std::clamp(want, kMinScale, kMaxScale);
+            ComputeGeom(hwnd);
+            EnsureFonts();
+
+            int w = g_geom.W + extraW;
+            int h = g_geom.H + extraH;
+            bool fromLeft = (wParam == WMSZ_LEFT || wParam == WMSZ_TOPLEFT ||
+                             wParam == WMSZ_BOTTOMLEFT);
+            bool fromTop = (wParam == WMSZ_TOP || wParam == WMSZ_TOPLEFT ||
+                            wParam == WMSZ_TOPRIGHT);
+            if (fromLeft)
+                pr->left = pr->right - w;
+            else
+                pr->right = pr->left + w;
+            if (fromTop)
+                pr->top = pr->bottom - h;
+            else
+                pr->bottom = pr->top + h;
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return TRUE;
+        }
+        case WM_EXITSIZEMOVE:
+            // 拖动结束：把位置和缩放写回配置
+            g_cfg.winScale = (int)lround(g_userScale * 100.0);
+            SaveWindowPos(hwnd);
+            SaveSettings();
+            return 0;
         case WM_DISPLAYCHANGE:
             ComputeGeom(hwnd);
+            EnsureFonts();
             ApplyWindowSize(hwnd);
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
@@ -529,6 +668,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         case WM_DESTROY:
             KillTimer(hwnd, 1);
+            g_cfg.winScale = (int)lround(g_userScale * 100.0);
             SaveWindowPos(hwnd);
             DestroyFonts(g_fonts);
             return 0;
@@ -555,12 +695,13 @@ void RegisterClass(HINSTANCE inst) {
 HWND Create(HINSTANCE inst) {
     g_page = 0;
     UpdateViewDay();
+    g_userScale = std::clamp(g_cfg.winScale / 100.0, kMinScale, kMaxScale);
     g_geom.dpi = 96;
     g_geom.W = 1400;
     g_geom.H = 620;
 
     HWND hwnd = CreateWindowExW(WS_EX_APPWINDOW, APP_CLASS_MAIN, APP_NAME,
-                                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+                                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_THICKFRAME,
                                 CW_USEDEFAULT, CW_USEDEFAULT, g_geom.W, g_geom.H, nullptr,
                                 nullptr, inst, nullptr);
     if (!hwnd) return nullptr;
@@ -573,6 +714,7 @@ HWND Create(HINSTANCE inst) {
     if (big) SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)big);
     if (smallIcon) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)smallIcon);
 
+    g_layoutReady = true;
     if (g_cfg.winX != INT_MIN && g_cfg.winY != INT_MIN) {
         SetWindowPos(hwnd, nullptr, g_cfg.winX, g_cfg.winY, 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -620,9 +762,22 @@ void Repaint() {
 void Relayout() {
     if (!g_hwnd) return;
     ComputeGeom(g_hwnd);
+    EnsureFonts();
     ApplyWindowSize(g_hwnd);
     InvalidateRect(g_hwnd, nullptr, FALSE);
 }
+
+void SetUserScale(double s) {
+    g_userScale = std::clamp(s, kMinScale, kMaxScale);
+    g_cfg.winScale = (int)lround(g_userScale * 100.0);
+    if (!g_hwnd) return;
+    ComputeGeom(g_hwnd);
+    EnsureFonts();
+    ApplyWindowSize(g_hwnd);
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+
+double UserScale() { return g_userScale; }
 
 void OnDayRollover() {
     g_page = 0;

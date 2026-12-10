@@ -1,5 +1,7 @@
 #include "theme.h"
 
+#include "util.h"
+
 static HFONT MakeFont(int dpi, int pt, bool bold, const wchar_t* face) {
     return CreateFontW(-MulDiv(pt, dpi, 72), 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, FALSE, FALSE, FALSE,
                        DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
@@ -8,7 +10,7 @@ static HFONT MakeFont(int dpi, int pt, bool bold, const wchar_t* face) {
 
 void CreateFonts(Fonts& f, int dpi) {
     DestroyFonts(f);
-    if (dpi < 96) dpi = 96;
+    if (dpi < 48) dpi = 48;   // 窗口缩小时字体也要能变小
     const wchar_t* ui = L"Microsoft YaHei UI";
     f.title = MakeFont(dpi, 24, true, ui);
     f.big = MakeFont(dpi, 20, true, ui);
@@ -38,6 +40,51 @@ void DestroyFonts(Fonts& f) {
 
 namespace theme {
 
+COLORREF Bg        = RGB(0x1a, 0x1b, 0x26);
+COLORREF Primary   = RGB(0x29, 0x35, 0x5a);
+COLORREF Border    = RGB(0xa9, 0xaf, 0xcd);
+COLORREF Hot       = RGB(0x6d, 0x8f, 0xf2);
+COLORREF PanelBg   = RGB(0x13, 0x14, 0x1c);
+COLORREF Text      = RGB(0xcd, 0xd2, 0xe6);
+COLORREF TextDim   = RGB(0x7a, 0x7e, 0x96);
+COLORREF TextFaint = RGB(0x40, 0x42, 0x5a);
+COLORREF KeyBorder = RGB(0x6f, 0x78, 0x99);
+COLORREF Hover     = RGB(0x36, 0x41, 0x65);
+
+namespace {
+Palette      g_pal;
+HeatGradient g_grad;
+bool         g_gradLoaded = false;
+bool         g_gradCustomized = false; // 用户是否手动改过渐变
+}
+
+Palette DefaultPalette() { return Palette{}; }
+
+const Palette& CurrentPalette() { return g_pal; }
+
+void SetPalette(const Palette& p) {
+    g_pal = p;
+    Primary = p.primary;
+    Hot     = p.hot;
+    Bg      = p.bg;
+    Border  = p.border;
+
+    // 派生色：保证换配色后整体仍然协调、可读
+    bool darkBg = Luma(Bg) < 128;
+    Text      = darkBg ? RGB(0xcd, 0xd2, 0xe6) : RGB(0x2b, 0x2f, 0x3e);
+    TextDim   = Mix(Border, Bg, 0.36);
+    TextFaint = Mix(Border, Bg, 0.74);
+    PanelBg   = Mix(Bg, RGB(0, 0, 0), 0.25);
+    KeyBorder = Mix(Primary, Border, 0.55);
+    Hover     = Mix(Primary, Border, 0.10);
+
+    // 没手动改过热力图渐变时，让它跟着配色走（高光色 → 低光色）
+    if (!g_gradCustomized) {
+        g_grad = DefaultHeatGradient();
+        g_gradLoaded = true;
+    }
+}
+
 COLORREF Mix(COLORREF a, COLORREF b, double t) {
     if (t <= 0) return a;
     if (t >= 1) return b;
@@ -49,14 +96,108 @@ COLORREF Mix(COLORREF a, COLORREF b, double t) {
                ch(GetBValue(a), GetBValue(b)));
 }
 
-COLORREF Heat(double t, COLORREF cold, COLORREF hot) {
-    if (!std::isfinite(t) || t <= 0) return cold;
-    if (t >= 1) return hot;
-    // 先到主色、再到浅蓝，低热度保持暗色
-    if (t < 0.5) return Mix(cold, Primary, t * 2.0);
-    return Mix(Primary, hot, (t - 0.5) * 2.0);
+namespace {
+
+void SortGradient(HeatGradient& g) {
+    std::stable_sort(g.colors.begin(), g.colors.end(),
+                     [](const HeatStop& a, const HeatStop& b) { return a.pos < b.pos; });
 }
 
+// 位置 -> 颜色：相邻色标之间按 mid（过渡中点）做两段线性插值，等价 PS 的菱形滑块
+COLORREF ColorAt(const HeatGradient& g, double pos) {
+    if (g.colors.empty()) return Hot;
+    if (pos <= g.colors.front().pos) return g.colors.front().color;
+    if (pos >= g.colors.back().pos) return g.colors.back().color;
+    for (size_t i = 1; i < g.colors.size(); ++i) {
+        const HeatStop& b = g.colors[i];
+        if (pos <= b.pos) {
+            const HeatStop& a = g.colors[i - 1];
+            double span = b.pos - a.pos;
+            double t = span > 1e-9 ? (pos - a.pos) / span : 0.0;
+            double m = std::clamp(a.mid, 0.05, 0.95);
+            double t2 = (t <= m) ? 0.5 * t / m : 0.5 + 0.5 * (t - m) / (1.0 - m);
+            return Mix(a.color, b.color, std::clamp(t2, 0.0, 1.0));
+        }
+    }
+    return g.colors.back().color;
+}
+} // namespace
+
+HeatGradient DefaultHeatGradient() {
+    HeatGradient g;
+    // 与旧版 Heat() 完全一致的三段：低光色 → 主题色 → 高光色
+    g.colors.push_back({0.0, Hot, 0.5});      // 最热
+    g.colors.push_back({0.5, Primary, 0.5});  // 中段
+    g.colors.push_back({1.0, Bg, 0.5});       // 最冷（底色）
+    return g;
+}
+
+void SetHeatGradient(const HeatGradient& g) {
+    g_grad = g;
+    SortGradient(g_grad);
+    g_gradLoaded = true;
+}
+
+HeatGradient CurrentHeatGradient() {
+    HeatGradient g = g_gradLoaded ? g_grad : DefaultHeatGradient();
+    SortGradient(g);
+    return g;
+}
+
+COLORREF HeatAt(double pos) {
+    pos = std::clamp(pos, 0.0, 1.0);
+    if (!g_gradLoaded) return Mix(Bg, Hot, 1.0 - pos);
+    return ColorAt(g_grad, pos);
+}
+
+COLORREF Heat(double t) {
+    if (!std::isfinite(t)) return Bg;
+    // 渐变左端最热：t=1 → pos 0
+    return HeatAt(1.0 - std::clamp(t, 0.0, 1.0));
+}
+
+void LoadHeatGradient() {
+    g_grad = DefaultHeatGradient();
+    g_gradLoaded = true;
+    std::wstring colors = IniGetStr(GetSettingsPath(), L"heat", L"colors", L"");
+    if (colors.empty()) return;
+    std::vector<HeatStop> list;
+    size_t start = 0;
+    while (start <= colors.size()) {
+        size_t end = colors.find(L';', start);
+        if (end == std::wstring::npos) end = colors.size();
+        std::wstring item = colors.substr(start, end - start);
+        int pos = 0, rgb = 0, mid = 500;
+        int got = swscanf_s(item.c_str(), L"%d:%x:%d", &pos, &rgb, &mid);
+        if (got >= 2) {
+            double p = std::clamp(pos / 1000.0, 0.0, 1.0);
+            list.push_back({p, RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF),
+                            (got >= 3) ? std::clamp(mid / 1000.0, 0.05, 0.95) : 0.5});
+        }
+        if (end == colors.size()) break;
+        start = end + 1;
+    }
+    if (list.size() >= 2) {
+        g_grad.colors = list;
+        g_gradCustomized = true;
+    }
+    SortGradient(g_grad);
+}
+
+void SaveHeatGradient() {
+    HeatGradient g = CurrentHeatGradient();
+    std::wstring colors;
+    for (size_t i = 0; i < g.colors.size(); ++i) {
+        wchar_t buf[48];
+        swprintf_s(buf, L"%d:%02X%02X%02X:%d", (int)lround(g.colors[i].pos * 1000.0),
+                   GetRValue(g.colors[i].color), GetGValue(g.colors[i].color),
+                   GetBValue(g.colors[i].color), (int)lround(g.colors[i].mid * 1000.0));
+        if (i) colors += L';';
+        colors += buf;
+    }
+    g_gradCustomized = true;
+    IniSetStr(GetSettingsPath(), L"heat", L"colors", colors);
+}
 int Luma(COLORREF c) {
     return (GetRValue(c) * 299 + GetGValue(c) * 587 + GetBValue(c) * 114) / 1000;
 }

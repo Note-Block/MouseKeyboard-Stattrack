@@ -2,10 +2,12 @@
 
 #include "autostart.h"
 #include "calendar.h"
+#include "appearance.h"
 #include "config.h"
 #include "devices.h"
 #include "devpicker.h"
 #include "firstrun.h"
+#include "heatgrad.h"
 #include "input.h"
 #include "settings.h"
 #include "store.h"
@@ -297,6 +299,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
     g_msgTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
 
     LoadSettings();
+    theme::SetPalette(PaletteFromSettings());
+    theme::LoadHeatGradient();
     devices::Init();
     store::Init();
 
@@ -312,6 +316,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
     calendar::RegisterClass(inst);
     settings_ui::RegisterClass(inst);
     devpicker::RegisterClass(inst);
+    appearance::RegisterClass(inst);
+    heatgrad::RegisterClass(inst);
     firstrun::RegisterClass(inst);
     RegisterFrameClass(inst);
 

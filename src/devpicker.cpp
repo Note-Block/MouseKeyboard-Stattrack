@@ -21,6 +21,13 @@ struct Item {
 
 HWND  g_hwnd = nullptr;
 HWND  g_owner = nullptr;
+// 关闭模态窗口时把激活状态还给 owner：
+// 只 EnableWindow(owner, TRUE) 不会激活它，销毁后焦点会掉到别的进程（比如资源管理器）
+static void RestoreOwner() {
+    if (!g_owner) return;
+    EnableWindow(g_owner, TRUE);
+    if (IsWindowVisible(g_owner)) SetForegroundWindow(g_owner);
+}
 Fonts g_fonts;
 int   g_dpi = 96;
 double g_s = 1.0;
@@ -263,7 +270,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_LBUTTONUP: {
             POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             if (PtInRect(&g_btnDone, pt)) {
-                DestroyWindow(hwnd);
+                RestoreOwner();
+                 DestroyWindow(hwnd);
                 return 0;
             }
             if (g_pages > 1) {
@@ -290,12 +298,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         case WM_KEYDOWN:
             if (wParam == VK_ESCAPE) {
-                DestroyWindow(hwnd);
+                RestoreOwner();
+                 DestroyWindow(hwnd);
                 return 0;
             }
             break;
         case WM_CLOSE:
-            DestroyWindow(hwnd);
+            RestoreOwner();
+             DestroyWindow(hwnd);
             return 0;
         case WM_DESTROY:
             KillTimer(hwnd, 1);
@@ -337,8 +347,9 @@ void Open(HWND owner, Mode mode) {
                              GetModuleHandleW(nullptr), nullptr);
     if (!g_hwnd) return;
     Reload();
-    EnableWindow(owner, FALSE);
     ShowWindow(g_hwnd, SW_SHOW);
+    SetForegroundWindow(g_hwnd);
+    EnableWindow(owner, FALSE);
     {
         BOOL dark = TRUE;
         DwmSetWindowAttribute(g_hwnd, 20, &dark, sizeof(dark));

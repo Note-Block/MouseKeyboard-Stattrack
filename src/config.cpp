@@ -3,6 +3,30 @@
 
 Settings g_cfg;
 
+// "RRGGBB" / "#RRGGBB" <-> 0xRRGGBB 整数
+static int IniGetColor(const std::wstring& f, const wchar_t* sec, const wchar_t* key, int def) {
+    std::wstring s = IniGetStr(f, sec, key, L"");
+    if (s.empty()) return def;
+    if (s[0] == L'#') s.erase(0, 1);
+    if (s.size() != 6) return def;
+    int v = 0;
+    for (wchar_t ch : s) {
+        int d;
+        if (ch >= L'0' && ch <= L'9') d = ch - L'0';
+        else if (ch >= L'a' && ch <= L'f') d = ch - L'a' + 10;
+        else if (ch >= L'A' && ch <= L'F') d = ch - L'A' + 10;
+        else return def;
+        v = v * 16 + d;
+    }
+    return v;
+}
+
+static void IniSetColor(const std::wstring& f, const wchar_t* sec, const wchar_t* key, int rgb) {
+    wchar_t buf[16];
+    swprintf_s(buf, L"%02X%02X%02X", (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+    IniSetStr(f, sec, key, buf);
+}
+
 void LoadSettings() {
     const std::wstring f = GetSettingsPath();
     g_cfg.dpi = IniGetInt(f, L"device", L"dpi", 800);
@@ -21,7 +45,14 @@ void LoadSettings() {
     g_cfg.paused = IniGetInt(f, L"state", L"paused", 0);
     g_cfg.firstRunDone = IniGetInt(f, L"state", L"first_run_done", 0);
     g_cfg.autoInstallTask = IniGetInt(f, L"startup", L"auto_install", 1);
+    g_cfg.themePrimary = IniGetColor(f, L"theme", L"primary", 0x29355a);
+    g_cfg.themeHot     = IniGetColor(f, L"theme", L"hot", 0x6d8ff2);
+    g_cfg.themeBg      = IniGetColor(f, L"theme", L"bg", 0x1a1b26);
+    g_cfg.themeBorder  = IniGetColor(f, L"theme", L"border", 0xa9afcd);
     g_cfg.winX = IniGetInt(f, L"window", L"x", INT_MIN);
+    g_cfg.winScale = IniGetInt(f, L"window", L"scale", 100);
+    if (g_cfg.winScale < 50) g_cfg.winScale = 50;
+    if (g_cfg.winScale > 200) g_cfg.winScale = 200;
     g_cfg.winY = IniGetInt(f, L"window", L"y", INT_MIN);
 }
 
@@ -37,6 +68,23 @@ void SaveSettings() {
     IniSetInt(f, L"state", L"paused", g_cfg.paused);
     IniSetInt(f, L"state", L"first_run_done", g_cfg.firstRunDone);
     IniSetInt(f, L"startup", L"auto_install", g_cfg.autoInstallTask);
+    IniSetColor(f, L"theme", L"primary", g_cfg.themePrimary);
+    IniSetColor(f, L"theme", L"hot", g_cfg.themeHot);
+    IniSetColor(f, L"theme", L"bg", g_cfg.themeBg);
+    IniSetColor(f, L"theme", L"border", g_cfg.themeBorder);
+}
+
+static COLORREF FromInt(int rgb) {
+    return RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+}
+
+theme::Palette PaletteFromSettings() {
+    theme::Palette p;
+    p.primary = FromInt(g_cfg.themePrimary);
+    p.hot     = FromInt(g_cfg.themeHot);
+    p.bg      = FromInt(g_cfg.themeBg);
+    p.border  = FromInt(g_cfg.themeBorder);
+    return p;
 }
 
 void SaveWindowPos(HWND hwnd) {
@@ -46,6 +94,7 @@ void SaveWindowPos(HWND hwnd) {
     g_cfg.winY = rc.top;
     const std::wstring f = GetSettingsPath();
     IniSetInt(f, L"window", L"x", g_cfg.winX);
+    IniSetInt(f, L"window", L"scale", g_cfg.winScale);
     IniSetInt(f, L"window", L"y", g_cfg.winY);
 }
 
