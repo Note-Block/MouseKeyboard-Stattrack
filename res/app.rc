@@ -1,4 +1,5 @@
-// 资源脚本：图标 + 清单（清单按 DEVBUILD 宏切换：开发版 asInvoker，发布版 requireAdministrator）
+﻿#pragma code_page(65001)
+
 #include <windows.h>
 #include "resource.h"
 
@@ -24,7 +25,7 @@ BEGIN
         BLOCK "080404B0"
         BEGIN
             VALUE "CompanyName",      "Note-Block"
-            VALUE "FileDescription",  "MouseKeyboard-Stattrack 键盘/鼠标使用统计"
+            VALUE "FileDescription",  "MouseKeyboard-Stattrack 键盘与鼠标使用统计"
             VALUE "FileVersion",      "1.2.0.0"
             VALUE "InternalName",     "MouseKeyboard-Stattrack"
             VALUE "OriginalFilename", "MouseKeyboard-Stattrack.exe"
