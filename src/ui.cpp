@@ -715,18 +715,18 @@ HWND Create(HINSTANCE inst) {
     if (smallIcon) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)smallIcon);
 
     g_layoutReady = true;
-    if (g_cfg.winX != INT_MIN && g_cfg.winY != INT_MIN) {
-        SetWindowPos(hwnd, nullptr, g_cfg.winX, g_cfg.winY, 0, 0,
-                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    } else {
-        RECT wr, work;
-        GetWindowRect(hwnd, &wr);
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-        int w = wr.right - wr.left, h = wr.bottom - wr.top;
-        SetWindowPos(hwnd, nullptr, work.left + (work.right - work.left - w) / 2,
-                     work.top + (work.bottom - work.top - h) / 2, 0, 0,
-                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    // 恢复上次位置；但坐标必须是“屏幕上真正可见”的，否则居中（防止旧版把最小化坐标存进来）
+    bool placed = false;
+    if (g_cfg.winX != INT_MIN && g_cfg.winY != INT_MIN && g_cfg.winX > -30000 &&
+        g_cfg.winY > -30000) {
+        RECT want = {g_cfg.winX, g_cfg.winY, g_cfg.winX + g_geom.W, g_cfg.winY + g_geom.H};
+        if (IsRectMostlyOnScreen(want)) {
+            SetWindowPos(hwnd, nullptr, g_cfg.winX, g_cfg.winY, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            placed = true;
+        }
     }
+    if (!placed) CenterOnScreen();
     return hwnd;
 }
 
@@ -799,6 +799,23 @@ RECT DateButtonScreenRect() {
     r.right = tl.x + 1;
     r.bottom = tl.y + 1;
     return r;
+}
+
+void CenterOnScreen() {
+    if (!g_hwnd) return;
+    POINT pt{};
+    GetCursorPos(&pt);
+    HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi = {sizeof(mi)};
+    if (!GetMonitorInfoW(mon, &mi)) {
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &mi.rcWork, 0);
+    }
+    RECT wr{};
+    GetWindowRect(g_hwnd, &wr);
+    int w = wr.right - wr.left, h = wr.bottom - wr.top;
+    int x = mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - w) / 2;
+    int y = mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - h) / 2;
+    SetWindowPos(g_hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 void ShowWindow_(bool show) {

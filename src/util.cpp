@@ -286,3 +286,31 @@ void RunHidden(const std::wstring& cmd, DWORD* exitCode, int timeoutMs) {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
 }
+
+
+// ---------- 显示器可见性校验 ----------
+namespace {
+struct RectHitCtx {
+    const RECT* rc;
+    int minW;
+    int minH;
+    bool ok;
+};
+
+BOOL CALLBACK RectHitProc(HMONITOR, HDC, LPRECT mon, LPARAM lp) {
+    auto* ctx = reinterpret_cast<RectHitCtx*>(lp);
+    RECT r{};
+    if (!IntersectRect(&r, ctx->rc, mon)) return TRUE;
+    if ((r.right - r.left) >= ctx->minW && (r.bottom - r.top) >= ctx->minH) {
+        ctx->ok = true;
+        return FALSE;
+    }
+    return TRUE;
+}
+} // namespace
+
+bool IsRectMostlyOnScreen(const RECT& rc, int minW, int minH) {
+    RectHitCtx ctx{&rc, minW, minH, false};
+    EnumDisplayMonitors(nullptr, nullptr, RectHitProc, reinterpret_cast<LPARAM>(&ctx));
+    return ctx.ok;
+}

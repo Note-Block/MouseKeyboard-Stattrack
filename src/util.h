@@ -39,3 +39,6 @@ uint64_t NowMs();
 void   RunHidden(const std::wstring& cmd, DWORD* exitCode, int timeoutMs = 8000);
 std::wstring ExeDirOfModule();
 int  DpiOf(HWND hwnd);
+
+// 窗口矩形是否基本落在某个显示器上（至少 minW x minH 可见），用于校验保存的窗口位置
+bool IsRectMostlyOnScreen(const RECT& rc, int minW = 160, int minH = 60);

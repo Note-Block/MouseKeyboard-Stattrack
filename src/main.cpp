@@ -34,6 +34,7 @@ enum MenuId : UINT {
     ID_QUIT = 1005,
     ID_RESET_PAGE = 1006,
     ID_FIRSTRUN = 1007,
+    ID_CENTER = 1008,
 };
 
 void UpdateTrayTip() {
@@ -84,6 +85,7 @@ void ShowTrayMenu() {
     bool visible = IsWindowVisible(ui::Window()) != FALSE;
     AppendMenuW(m, MF_STRING | (visible ? MF_CHECKED : 0), ID_SHOW, L"显示统计窗口");
     AppendMenuW(m, MF_STRING, ID_RESET_PAGE, L"回到总计页");
+    AppendMenuW(m, MF_STRING, ID_CENTER, L"窗口回到屏幕中央");
     AppendMenuW(m, MF_STRING, ID_SETTINGS, L"设置");
     AppendMenuW(m, MF_STRING, ID_FIRSTRUN, L"首次使用说明");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -204,6 +206,7 @@ static LRESULT CALLBACK FrameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             switch (LOWORD(wParam)) {
                 case ID_SHOW: app::ShowMainWindow(); return 0;
                 case ID_RESET_PAGE: ui::ResetFirstPage(); app::ShowMainWindow(); return 0;
+                case ID_CENTER: ui::CenterOnScreen(); app::ShowMainWindow(); return 0;
                 case ID_SETTINGS: app::OpenSettings(); return 0;
                 case ID_FIRSTRUN: app::ShowFirstRun(); return 0;
                 case ID_PAUSE: {

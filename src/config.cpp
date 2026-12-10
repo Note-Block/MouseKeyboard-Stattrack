@@ -88,8 +88,19 @@ theme::Palette PaletteFromSettings() {
 }
 
 void SaveWindowPos(HWND hwnd) {
-    RECT rc;
-    if (!GetWindowRect(hwnd, &rc)) return;
+    if (!hwnd) return;
+    RECT rc{};
+    // 最小化 / 隐藏时 GetWindowRect 会给出 (-32000,-32000) 这类哨兵值，
+    // 必须取「还原后的位置」，否则下次启动主界面会被放到屏幕外。
+    if (IsIconic(hwnd) || !IsWindowVisible(hwnd)) {
+        WINDOWPLACEMENT wp = {sizeof(wp)};
+        if (!GetWindowPlacement(hwnd, &wp)) return;
+        rc = wp.rcNormalPosition;
+    } else if (!GetWindowRect(hwnd, &rc)) {
+        return;
+    }
+    if (rc.left <= -30000 || rc.top <= -30000) return;   // 经典最小化哨兵值
+    if (!IsRectMostlyOnScreen(rc)) return;               // 明显在屏幕外就保留旧值
     g_cfg.winX = rc.left;
     g_cfg.winY = rc.top;
     const std::wstring f = GetSettingsPath();
