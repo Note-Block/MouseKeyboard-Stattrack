@@ -16,6 +16,7 @@ uint32_t CurrentDayKey();
 int    CurrentPage();
 HWND   Window();
 RECT   DateButtonScreenRect(); // 左上角日期按钮下沿的屏幕坐标
+RECT   PanelScreenRect();      // 顶部详细信息面板的屏幕矩形
 void   ShowWindow_(bool show);
 void   CenterOnScreen();
 void   RefreshFrameTheme();    // 配色变化后立刻刷新标题栏/边框颜色        // 把主窗口居中到鼠标所在显示器（自救用）

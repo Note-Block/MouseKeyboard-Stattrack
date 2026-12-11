@@ -794,6 +794,21 @@ uint32_t CurrentDayKey() { return g_viewDay; }
 int CurrentPage() { return g_page; }
 HWND Window() { return g_hwnd; }
 
+// 顶部详细信息面板的屏幕矩形（日历用它来对齐左上角）
+RECT PanelScreenRect() {
+    RECT r = {0, 0, 0, 0};
+    if (!g_hwnd) return r;
+    POINT tl = {g_geom.panel.left, g_geom.panel.top};
+    POINT br = {g_geom.panel.right, g_geom.panel.bottom};
+    ClientToScreen(g_hwnd, &tl);
+    ClientToScreen(g_hwnd, &br);
+    r.left = tl.x;
+    r.top = tl.y;
+    r.right = br.x;
+    r.bottom = br.y;
+    return r;
+}
+
 RECT DateButtonScreenRect() {
     RECT r = {0, 0, 0, 0};
     if (!g_hwnd) return r;
