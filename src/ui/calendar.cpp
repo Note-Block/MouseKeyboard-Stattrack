@@ -47,6 +47,21 @@ RECT g_prev = {}, g_next = {}, g_titleSm = {}, g_titleBig = {}, g_listUp = {}, g
      g_totalBtn = {};
 std::vector<CalCell> g_cells;
 RECT g_weekRow[7] = {};
+RECT g_stepUp = {}, g_stepDown = {};   // 上下步进按钮
+
+// 动画：Slide = 时间上下翻；ScaleFade = 层级切换（缩放 + 淡入淡出）
+enum class AnimKind { None, Slide, ScaleFade };
+struct Anim {
+    AnimKind  kind = AnimKind::None;
+    HBITMAP   prev = nullptr;
+    int       w = 0, h = 0;
+    int       dir = 1;      // Slide: +1 新内容自下而上进入 / -1 自上而下
+                            // ScaleFade: +1 缩小（往外看）/ -1 放大（往里进）
+    ULONGLONG start = 0;
+    static constexpr int kDuration = 200;   // 毫秒
+};
+Anim g_anim;
+void FreeAnim();   // 前置声明（CloseInternal 先用到）
 bool g_shown = false;
 
 constexpr int YEARLIST_ROWS = 8;
@@ -130,6 +145,13 @@ void ComputeLayout() {
     int totalW = (int)lround(76 * g_s);
     g_totalBtn = {g_next.left - (int)lround(12 * g_s) - totalW, g_prev.top,
                   g_next.left - (int)lround(12 * g_s), g_prev.bottom};
+    {
+        int zw = (int)lround(26 * g_s);
+        int zy = g_prev.top + ((g_prev.bottom - g_prev.top) - zw) / 2;
+        int zx = g_totalBtn.left - (int)lround(12 * g_s) - zw * 2 - (int)lround(6 * g_s);
+        g_stepUp   = {zx, zy, zx + zw, zy + zw};
+        g_stepDown = {zx + zw + (int)lround(6 * g_s), zy, zx + zw * 2 + (int)lround(6 * g_s), zy + zw};
+    }
     g_titleSm = {pad + (int)lround(52 * g_s), pad + (int)lround(8 * g_s),
                  pad + (int)lround(420 * g_s), pad + (int)lround(34 * g_s)};
     g_titleBig = {pad + (int)lround(52 * g_s), pad + (int)lround(32 * g_s),
@@ -379,20 +401,19 @@ void DrawCell(HDC dc, const CalCell& c) {
     COLORREF fill = theme::Heat(c.heat);
     FillRectC(dc, c.rc, fill);
 
-    COLORREF border = theme::Border;
+    COLORREF border = theme::Border;   // 所有线框统一用边框色
     int borderW = 1;
-    if (!c.hasData) border = theme::Mix(theme::Bg, theme::Border, 0.45);
     if (c.isToday) {
-        border = theme::Hot; // 今天：粗亮框
+        // 今天：边框色加粗到 3px（与普通 1px 区分；颜色仍守“线框=边框色”）
         borderW = std::max(2, (int)lround(3 * g_s));
     }
     FrameRectC(dc, c.rc, border, borderW);
 
     int h = c.rc.bottom - c.rc.top;
     int w = c.rc.right - c.rc.left;
-    COLORREF bigColor = c.hasData ? theme::OnFill(fill)
-                                  : (c.isToday ? theme::OnFill(fill) : theme::TextFaint);
-    COLORREF statColor = theme::OnFillDim(fill);
+    // 单元格文字：字体色（与填充太接近时自动翻转亮度）
+    COLORREF bigColor = theme::OnKeycap(fill);
+    COLORREF statColor = theme::OnKeycap(fill);
     HFONT statFont = (c.rc.right - c.rc.left) < (int)lround(130 * g_s) ? g_fonts.cellXs
                                                                          : g_fonts.cellSm;
 
@@ -410,7 +431,7 @@ void DrawCell(HDC dc, const CalCell& c) {
             DrawTextLeft(dc, c.line1, l1, statFont, statColor);
             DrawTextLeft(dc, c.line2, l2, statFont, statColor);
         }
-        if (c.isPreview) DrawCorners(dc, c.rc, theme::Text);
+        if (c.isPreview) DrawCorners(dc, c.rc, theme::Hot);   // 正在查看的日期：高光色四角框
         return;
     }
 
@@ -429,15 +450,17 @@ void DrawCell(HDC dc, const CalCell& c) {
         DrawTextLeft(dc, c.line1, l1, statFont, statColor);
         DrawTextLeft(dc, c.line2, l2, statFont, statColor);
     }
-    if (c.isPreview) DrawCorners(dc, c.rc, theme::Text);
+    if (c.isPreview) DrawCorners(dc, c.rc, theme::Hot);   // 正在查看的日期：高光色四角框
     (void)w;
 }
 
 void DrawTotalButton(HDC dc) {
-    FillRectC(dc, g_totalBtn, theme::Mix(theme::Bg, theme::Primary, 0.55));
+    FillRectC(dc, g_totalBtn, theme::Bg);
     FrameRectC(dc, g_totalBtn, theme::Border, 1);
     DrawTextC(dc, L"总计", g_totalBtn, g_fonts.cellSm, theme::Text,
               DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    // 正在查看总计页时，同样用高光色四角框标出
+    if (ui::CurrentDayKey() == 0) DrawCorners(dc, g_totalBtn, theme::Hot);
 }
 
 void PaintHeader(HDC dc) {
@@ -458,6 +481,42 @@ void PaintHeader(HDC dc) {
     }
     DrawTextLeft(dc, sm, g_titleSm, g_fonts.label, theme::TextDim);
     DrawTextLeft(dc, big, g_titleBig, g_fonts.title, theme::Text);
+
+    // 上下步进按钮：▲ 上一个（月/年/上一页），▼ 下一个
+    {
+        const int lo = MIN_YEAR + YEARLIST_ROWS - 1;
+        const int hi = std::max(lo, CurrentYear());
+        bool canUp = true, canDown = true;
+        if (g_view == View::Year) {
+            canUp = g_yearTop > lo;
+            canDown = g_yearTop < hi;
+        } else if (g_view == View::Month) {
+            canUp = g_year > MIN_YEAR;
+        }
+        auto drawZoom = [&](const RECT& rc, bool up, bool enabled) {
+            FillRectC(dc, rc, theme::Bg);
+            FrameRectC(dc, rc, enabled ? theme::Border : theme::Mix(theme::Border, theme::Bg, 0.6), 1);
+            int cx = (rc.left + rc.right) / 2, cy = (rc.top + rc.bottom) / 2;
+            int d = (int)lround(5 * g_s);
+            int w = std::max(1, (int)lround(2 * g_s));
+            HPEN pen = CreatePen(PS_SOLID, w, enabled ? theme::Text : theme::Mix(theme::Text, theme::Bg, 0.6));
+            HGDIOBJ oldPen = SelectObject(dc, pen);
+            if (up) {
+                MoveToEx(dc, cx - d, cy + d / 2, nullptr);
+                LineTo(dc, cx, cy - d / 2);
+                LineTo(dc, cx + d, cy + d / 2);
+            } else {
+                MoveToEx(dc, cx - d, cy - d / 2, nullptr);
+                LineTo(dc, cx, cy + d / 2);
+                LineTo(dc, cx + d, cy - d / 2);
+            }
+            SelectObject(dc, oldPen);
+            DeleteObject(pen);
+        };
+        drawZoom(g_stepUp, true, canUp);
+        drawZoom(g_stepDown, false, canDown);
+    }
+
     DrawTotalButton(dc);
 }
 
@@ -506,44 +565,133 @@ void PaintAll(HDC dc) {
 // ---------------- 交互 ----------------
 void CloseInternal() {
     g_shown = false;
-    if (g_hwnd) ShowWindow(g_hwnd, SW_HIDE);
+    if (g_hwnd) {
+        KillTimer(g_hwnd, 3);
+        FreeAnim();
+        ShowWindow(g_hwnd, SW_HIDE);
+    }
 }
 
-void ChangeMonth(int delta) {
+// ---- 动画基础设施 ----
+bool AnimActive() { return g_anim.kind != AnimKind::None && g_anim.prev != nullptr; }
+
+void FreeAnim() {
+    if (g_anim.prev) {
+        DeleteObject(g_anim.prev);
+        g_anim.prev = nullptr;
+    }
+    g_anim.kind = AnimKind::None;
+}
+
+// 把当前窗口画面抓下来作为"旧画面"，供动画使用
+bool CapturePrev(HWND hwnd) {
+    RECT rc{};
+    GetClientRect(hwnd, &rc);
+    if (rc.right <= 0 || rc.bottom <= 0) return false;
+    HDC wdc = GetDC(hwnd);
+    HDC mdc = CreateCompatibleDC(wdc);
+    if (g_anim.prev) DeleteObject(g_anim.prev);
+    g_anim.prev = CreateCompatibleBitmap(wdc, rc.right, rc.bottom);
+    HGDIOBJ old = SelectObject(mdc, g_anim.prev);
+    BitBlt(mdc, 0, 0, rc.right, rc.bottom, wdc, 0, 0, SRCCOPY);
+    SelectObject(mdc, old);
+    DeleteDC(mdc);
+    ReleaseDC(hwnd, wdc);
+    g_anim.w = rc.right;
+    g_anim.h = rc.bottom;
+    return true;
+}
+
+void StartAnim(AnimKind kind, int dir) {
+    g_anim.kind = kind;
+    g_anim.dir = dir;
+    g_anim.start = GetTickCount64();
+    if (g_hwnd) SetTimer(g_hwnd, 3, 15, nullptr);
+    if (g_hwnd) InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+
+// 缩放 + 常量透明度合成（AlphaBlend，缩放用 HALFTONE 平滑）
+// 注意：源必须用 DC 传入，不能传已经选进别的 DC 的 HBITMAP
+void DrawScaledAlpha(HDC dst, HDC srcDc, int w, int h, double scale, double alpha) {
+    if (!srcDc || alpha <= 0.002 || w <= 0 || h <= 0) return;
+    int sw = std::max(1, (int)lround(w * scale));
+    int sh = std::max(1, (int)lround(h * scale));
+    HDC mdc = CreateCompatibleDC(dst);
+    HBITMAP tmp = CreateCompatibleBitmap(dst, sw, sh);
+    HGDIOBJ to = SelectObject(mdc, tmp);
+    SetStretchBltMode(mdc, HALFTONE);
+    SetBrushOrgEx(mdc, 0, 0, nullptr);
+    StretchBlt(mdc, 0, 0, sw, sh, srcDc, 0, 0, w, h, SRCCOPY);
+
+    BLENDFUNCTION bf{};
+    bf.BlendOp = AC_SRC_OVER;
+    bf.SourceConstantAlpha = (BYTE)std::clamp((int)lround(alpha * 255.0), 0, 255);
+    int dx = (w - sw) / 2, dy = (h - sh) / 2;
+    if (!AlphaBlend(dst, dx, dy, sw, sh, mdc, 0, 0, sw, sh, bf)) {
+        // 没有 msimg32 或格式不支持时退化为直接拉伸（至少不空白）
+        StretchBlt(dst, dx, dy, sw, sh, mdc, 0, 0, sw, sh, SRCCOPY);
+    }
+
+    SelectObject(mdc, to);
+    DeleteObject(tmp);
+    DeleteDC(mdc);
+}
+
+// ---- 时间步进：日视图翻月 / 月视图翻年 / 年历翻页，带上下滑动 ----
+void StepMonth(int delta) {
+    bool ok = g_hwnd && CapturePrev(g_hwnd);
     g_month += delta;
     while (g_month > 12) { g_month -= 12; g_year++; }
     while (g_month < 1) { g_month += 12; g_year--; }
     BuildContent();
-    InvalidateRect(g_hwnd, nullptr, FALSE);
+    if (ok) StartAnim(AnimKind::Slide, delta > 0 ? +1 : -1);
+    else if (g_hwnd) InvalidateRect(g_hwnd, nullptr, FALSE);
 }
 
-void ChangeYear(int delta) {
-    g_year = std::max(MIN_YEAR, g_year + delta);
+void StepYear(int delta) {
+    int next = std::max(MIN_YEAR, g_year + delta);
+    if (next == g_year) return;
+    bool ok = g_hwnd && CapturePrev(g_hwnd);
+    g_year = next;
     BuildContent();
-    InvalidateRect(g_hwnd, nullptr, FALSE);
+    if (ok) StartAnim(AnimKind::Slide, delta > 0 ? +1 : -1);
+    else if (g_hwnd) InvalidateRect(g_hwnd, nullptr, FALSE);
 }
 
-void PageYearList(int delta) {
+void StepYearPage(int delta) {
     int lo = MIN_YEAR + YEARLIST_ROWS - 1;
     int hi = std::max(lo, CurrentYear());
-    int next = std::clamp(g_yearTop + delta, lo, hi);
+    int next = std::clamp(g_yearTop + delta * YEARLIST_ROWS, lo, hi);
     if (next == g_yearTop) return;
+    bool ok = g_hwnd && CapturePrev(g_hwnd);
     g_yearTop = next;
     BuildContent();
-    InvalidateRect(g_hwnd, nullptr, FALSE);
+    if (ok) StartAnim(AnimKind::Slide, delta > 0 ? -1 : +1);
+    else if (g_hwnd) InvalidateRect(g_hwnd, nullptr, FALSE);
 }
 
-void SwitchTo(View v) {
+// 统一入口：+1 = 下一个（月/年/下一页），-1 = 上一个
+void StepBy(int delta) {
+    if (delta == 0) return;
+    if (g_view == View::Day) StepMonth(delta);
+    else if (g_view == View::Month) StepYear(delta);
+    else StepYearPage(delta);
+}
+
+// ---- 层级切换：缩放 + 淡入淡出（Day ↔ Month ↔ Year） ----
+void SwitchViewAnimated(View v) {
+    if (v == g_view || !g_hwnd) return;
+    bool ok = CapturePrev(g_hwnd);
+    int dir = (static_cast<int>(v) > static_cast<int>(g_view)) ? +1 : -1; // +1 往外看
+    if (v == View::Year) {
+        int cur = CurrentYear();
+        g_yearTop = std::clamp(g_year + 3, MIN_YEAR + YEARLIST_ROWS - 1,
+                               std::max(MIN_YEAR + YEARLIST_ROWS - 1, cur));
+    }
     g_view = v;
     BuildContent();
-    InvalidateRect(g_hwnd, nullptr, FALSE);
-}
-
-void GotoYearList() {
-    int cur = CurrentYear();
-    g_yearTop = std::clamp(g_year + 3, MIN_YEAR + YEARLIST_ROWS - 1,
-                           std::max(MIN_YEAR + YEARLIST_ROWS - 1, cur));
-    SwitchTo(View::Year);
+    if (ok) StartAnim(AnimKind::ScaleFade, dir);
+    else InvalidateRect(g_hwnd, nullptr, FALSE);
 }
 
 void GotoTotal() {
@@ -569,10 +717,55 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             BackBuffer bb;
             if (bb.Begin(hwnd)) {
                 PaintAll(bb.dc);
-                BitBlt(dc, 0, 0, bb.w, bb.h, bb.dc, 0, 0, SRCCOPY);
+                if (AnimActive()) {
+                    double t = (double)(GetTickCount64() - g_anim.start) / Anim::kDuration;
+                    if (t > 1.0) t = 1.0;
+                    double u = 1.0 - t;
+                    double e = 1.0 - u * u * u;   // 位移/缩放用三次缓出，透明度线性
+                    if (g_anim.kind == AnimKind::Slide) {
+                        int off = (int)lround(g_anim.dir * g_anim.h * e);
+                        HDC mdc = CreateCompatibleDC(dc);
+                        HGDIOBJ old = SelectObject(mdc, g_anim.prev);
+                        BitBlt(dc, 0, -off, g_anim.w, g_anim.h, mdc, 0, 0, SRCCOPY);
+                        SelectObject(mdc, old);
+                        DeleteDC(mdc);
+                        BitBlt(dc, 0, g_anim.dir * g_anim.h - off, bb.w, bb.h, bb.dc, 0, 0, SRCCOPY);
+                    } else {
+                        // 层级切换：旧画面缩小/放大并淡出，新画面反向复原并淡入
+                        FillRectC(dc, {0, 0, bb.w, bb.h}, theme::Bg);
+                        const double k = 0.12;
+                        double sOld = 1.0 - g_anim.dir * k * e;
+                        double sNew = 1.0 - g_anim.dir * k * (1.0 - e);
+                        {
+                            HDC odc = CreateCompatibleDC(dc);
+                            HGDIOBJ o = SelectObject(odc, g_anim.prev);
+                            DrawScaledAlpha(dc, odc, g_anim.w, g_anim.h, sOld, 1.0 - t);
+                            SelectObject(odc, o);
+                            DeleteDC(odc);
+                        }
+                        DrawScaledAlpha(dc, bb.dc, bb.w, bb.h, sNew, t);
+                    }
+                } else {
+                    BitBlt(dc, 0, 0, bb.w, bb.h, bb.dc, 0, 0, SRCCOPY);
+                }
                 bb.End();
             }
             EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_TIMER:
+            if (wParam == 3) {
+                if (GetTickCount64() - g_anim.start >= (ULONGLONG)Anim::kDuration) {
+                    KillTimer(hwnd, 3);
+                    FreeAnim();
+                }
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            break;
+        case WM_MOUSEWHEEL: {
+            // 滚轮：向下 = 下一个（月/年/下一页），向上 = 上一个
+            StepBy(GET_WHEEL_DELTA_WPARAM(wParam) > 0 ? -1 : +1);
             return 0;
         }
         case WM_ACTIVATE:
@@ -583,27 +776,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 CloseInternal();
                 return 0;
             }
-            if (g_view == View::Day) {
-                if (wParam == VK_LEFT) { ChangeMonth(-1); return 0; }
-                if (wParam == VK_RIGHT) { ChangeMonth(1); return 0; }
-                if (wParam == VK_UP) { SwitchTo(View::Month); return 0; }
-            } else if (g_view == View::Month) {
-                if (wParam == VK_LEFT) { ChangeYear(-1); return 0; }
-                if (wParam == VK_RIGHT) { ChangeYear(1); return 0; }
-                if (wParam == VK_DOWN) { SwitchTo(View::Day); return 0; }
-            } else {
-                if (wParam == VK_UP) { PageYearList(1); return 0; }
-                if (wParam == VK_DOWN) { PageYearList(-1); return 0; }
-                if (wParam == VK_RIGHT) { SwitchTo(View::Month); return 0; }
-            }
+            if (wParam == VK_UP || wParam == VK_LEFT) { StepBy(-1); return 0; }
+            if (wParam == VK_DOWN || wParam == VK_RIGHT) { StepBy(+1); return 0; }
             break;
         case WM_MOUSEMOVE: {
             POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             bool hand = PtInRect(&g_totalBtn, pt) != FALSE;
+            if (PtInRect(&g_stepUp, pt) || PtInRect(&g_stepDown, pt)) hand = true;
             if (g_view != View::Year) {
+                // 标题可点击：日 → 月历，月 → 年历
                 if (PtInRect(&g_prev, pt) || PtInRect(&g_next, pt) || PtInRect(&g_titleSm, pt))
                     hand = true;
-                if (g_view == View::Day && PtInRect(&g_titleBig, pt)) hand = true;
+                if (PtInRect(&g_titleBig, pt)) hand = true;
             } else if (PtInRect(&g_listUp, pt) || PtInRect(&g_listDown, pt)) {
                 hand = true;
             }
@@ -618,32 +802,33 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 GotoTotal();
                 return 0;
             }
+            if (PtInRect(&g_stepUp, pt)) { StepBy(-1); return 0; }
+            if (PtInRect(&g_stepDown, pt)) { StepBy(+1); return 0; }
             if (g_view == View::Year) {
-                if (PtInRect(&g_listUp, pt)) { PageYearList(1); return 0; }
-                if (PtInRect(&g_listDown, pt)) { PageYearList(-1); return 0; }
+                if (PtInRect(&g_listUp, pt)) { StepBy(-1); return 0; }
+                if (PtInRect(&g_listDown, pt)) { StepBy(+1); return 0; }
                 for (const auto& c : g_cells) {
                     if (c.index >= 0 && c.inRange && PtInRect(&c.rc, pt)) {
                         g_year = c.index;
-                        SwitchTo(View::Month);
+                        SwitchViewAnimated(View::Month);   // 缩小回月历
                         return 0;
                     }
                 }
                 return 0;
             }
-            if (PtInRect(&g_prev, pt)) {
-                if (g_view == View::Day) ChangeMonth(-1); else ChangeYear(-1);
-                return 0;
-            }
-            if (PtInRect(&g_next, pt)) {
-                if (g_view == View::Day) ChangeMonth(1); else ChangeYear(1);
-                return 0;
-            }
+            if (PtInRect(&g_prev, pt)) { StepBy(-1); return 0; }
+            if (PtInRect(&g_next, pt)) { StepBy(+1); return 0; }
+            // 点标题往上一层：日 → 月历 → 年历
             if (PtInRect(&g_titleSm, pt)) {
-                GotoYearList();
+                SwitchViewAnimated(g_view == View::Day ? View::Month : View::Year);
                 return 0;
             }
             if (g_view == View::Day && PtInRect(&g_titleBig, pt)) {
-                SwitchTo(View::Month);
+                SwitchViewAnimated(View::Month);
+                return 0;
+            }
+            if (g_view == View::Month && PtInRect(&g_titleBig, pt)) {
+                SwitchViewAnimated(View::Year);
                 return 0;
             }
             for (const auto& c : g_cells) {
@@ -657,13 +842,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
                 if (g_view == View::Month) {
                     g_month = c.index;
-                    SwitchTo(View::Day);
+                    SwitchViewAnimated(View::Day);   // 放大回日历
                     return 0;
                 }
             }
             return 0;
         }
         case WM_DESTROY:
+            KillTimer(hwnd, 3);
+            FreeAnim();
             DestroyFonts(g_fonts);
             g_hwnd = nullptr;
             return 0;
