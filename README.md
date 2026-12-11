@@ -166,7 +166,7 @@ scale=100        ; 窗口缩放 50~200（%）
 - 缺项或旧版本的配置会使用默认值，无需手动迁移
 - 手动编辑后需要重启程序才生效
 
-## 旧数据迁移 （从**telppa**的**KMCounter**项目中迁移至此）
+## 旧数据迁移 （将数据从**telppa**的**KMCounter**项目中迁移至此）
 
 ```powershell
 python tools\import_legacy.py legacy\KMCounter.ini dist\data 400 2560
@@ -179,9 +179,9 @@ python tools\import_legacy.py legacy\KMCounter.ini dist\data 400 2560
 
 ## 已知问题
 
-- **笔指针在本程序窗口上方可能不响应**,使用鼠标操作。
+- **笔指针在本程序窗口上方可能不响应**,需要使用鼠标操作。
 - 部分带反作弊 / 独占全屏 Raw Input 的游戏可能屏蔽低层钩子或 Raw Input，此时无法记录。只剩钩子时距离会退回 光标像素 ÷ DPI 算法，设备不再区分。
 - 数位板识别依赖 HID Digitizer 设备上报与系统合成的鼠标事件；若驱动只走 WinTab，则无法统计笔的移动，不过可以在设置里使用`全部按数位板尺寸`方案计算，只不过实际以移动范围会不准确。
-- 键盘会过滤 `LLKHF_INJECTED`（软件模拟 / 宏不计数）；鼠标与笔不做过滤。
+- 键盘会过滤 `LLKHF_INJECTED`即软件模拟与宏不计数；鼠标与笔不做过滤。
 - 同一型号的多台设备或VID/PID相同，会被视为同一台。
 - `Pause` 与 `NumLock` 的扫描码在低层钩子里存在歧义，代码按虚拟键纠正。
