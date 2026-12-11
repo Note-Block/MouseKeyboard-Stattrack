@@ -27,7 +27,7 @@ theme::HeatGradient g_orig;
 theme::HeatGradient g_model;
 
 int  g_selIdx = 0;      // 选中的颜色色标
-int  g_midIdx = 0;      // 选中的过渡中点（左色标下标）
+int  g_midIdx = 0;      // 选中的过渡中点
 bool g_midSelected = false;
 
 enum class Drag { None, Stop, Mid, Hsl };
@@ -360,6 +360,15 @@ void PaintAll(HDC dc) {
 }
 
 // ---------------------------------------------------------------- 交互
+
+// 色标方块的命中区域外扩 4px，
+RECT StopHit(int i) {
+    int cx = BandX(g_model.colors[i].pos);
+    int top = g_stopRow.top + S(6);
+    RECT r = {cx - S(7) - S(4), top - S(4), cx + S(7) + S(4), top + S(14) + S(4)};
+    return r;
+}
+
 void SelectNearest(int x) {
     int best = -1, bestD = 10000;
     for (size_t i = 0; i < g_model.colors.size(); ++i) {
@@ -370,6 +379,7 @@ void SelectNearest(int x) {
     if (bestD <= S(10) && best >= 0) {
         g_selIdx = best;
         g_hslCacheIdx = -1;
+        SyncEdits();   // HSL 十六进制立刻更新
         return;
     }
     // 新色标：取当前位置色带上的颜色
@@ -530,7 +540,25 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     return 0;
                 }
             }
-            if (PtInRect(&g_stopRow, pt) || PtInRect(&g_band, pt)) {
+            // 先看是否点中了某个色标方块
+            for (int i = 0; i < (int)g_model.colors.size(); ++i) {
+                RECT r = StopHit(i);
+                if (PtInRect(&r, pt)) {
+                    g_selIdx = i;
+                    g_midSelected = false;
+                    g_hslCacheIdx = -1;
+                    SyncEdits();
+                    g_drag = Drag::Stop;
+                    SetCapture(hwnd);
+                    RepaintAll();
+                    return 0;
+                }
+            }
+            // 再按 x 就近选择 / 在色带空白处新建
+            RECT row = g_stopRow;
+            row.left -= S(12);
+            row.right += S(12);
+            if (PtInRect(&row, pt) || PtInRect(&g_band, pt)) {
                 SelectNearest(pt.x);
                 g_drag = Drag::Stop;
                 SetCapture(hwnd);
