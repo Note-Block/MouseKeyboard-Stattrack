@@ -106,24 +106,33 @@ Windows 键盘 / 鼠标 使用统计工具。C++ / Win32 原生实现，单文�
 ## 目录结构
 
 ```
-src/             源码
-  main.cpp       进程入口、托盘、定时器、任务计划
-  ui.cpp         顶部信息栏 键盘热力图 翻页加速
-  calendar.cpp   日历 / 月历 / 年历
-  settings.cpp   设置窗口
-  appearance.cpp 自定义配色
-  heatgrad.cpp   热力图渐变编辑器
-  input.cpp      低层键盘与鼠标钩子、Raw Input 分发
-  devices.cpp    设备枚举与分类、按设备算距离
-  devpicker.cpp  设备选择弹窗
-  firstrun.cpp   首次运行说明窗
-  store.cpp      按天二进制存储、总计、日索引
-  layout.cpp     107 键布局
-  theme.cpp/h    配色、热力渐变、自适应文字色、GDI绘制
-  autostart.cpp  任务计划注册
-res/             图标源、清单、资源脚本
-tools/           图标生成、旧数据导入、演示数据、截图生成
-docs/screens2/   README 用截图
+src/               源码
+  main.cpp         进程入口、消息循环
+  app/             程序装配
+    autostart.cpp    任务计划注册
+  core/            基础设施
+    common.h         全局常量与消息 ID
+    util.cpp/.h      路径、日期、INI、格式化
+    config.cpp/.h    设置读写、窗口位置
+  input/           输入采集
+    input.cpp/.h     低层键盘与鼠标钩子、Raw Input 分发
+    devices.cpp/.h   设备枚举与分类、按设备算距离
+  store/           数据存储
+    store.cpp/.h     按天二进制存储、总计、日索引
+  ui/              界面
+    ui.cpp/.h        顶部信息栏、键盘热力图、翻页加速
+    layout.cpp/.h    107 键布局
+    theme.cpp/.h     配色、热力渐变、自适应文字色
+    appicon.cpp/.h   按主题生成的图标
+    settings.cpp/.h  设置窗口
+    appearance.cpp/.h 自定义配色
+    heatgrad.cpp/.h  热力图渐变编辑器
+    calendar.cpp/.h  日历 / 月历 / 年历
+    devpicker.cpp/.h 设备选择弹窗
+    firstrun.cpp/.h  首次运行说明窗
+res/               图标、清单、资源脚本
+tools/             图标生成、旧数据导入、演示数据、截图生成
+docs/screens2/     README 用截图
 ```
 
 ## 数据格式

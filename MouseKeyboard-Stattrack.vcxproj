@@ -48,7 +48,7 @@
       <SDLCheck>true</SDLCheck>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>$(SolutionDir)res;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)src;$(SolutionDir)res;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <PreprocessorDefinitions>UNICODE;_UNICODE;_WIN32_WINNT=0x0A00;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
@@ -62,7 +62,7 @@
       <AdditionalOptions>/MANIFEST:NO /ignore:4075 %(AdditionalOptions)</AdditionalOptions>
     </Link>
     <ResourceCompile>
-      <AdditionalIncludeDirectories>$(SolutionDir)res;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)src;$(SolutionDir)res;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
   </ItemDefinitionGroup>
 
@@ -94,41 +94,41 @@
   </ItemDefinitionGroup>
 
   <ItemGroup>
-    <ClCompile Include="src\autostart.cpp" />
-    <ClCompile Include="src\calendar.cpp" />
-    <ClCompile Include="src\appicon.cpp" />
-    <ClCompile Include="src\appearance.cpp" />
-<ClCompile Include="src\heatgrad.cpp" />
-<ClCompile Include="src\config.cpp" />
-    <ClCompile Include="src\devices.cpp" />
-    <ClCompile Include="src\devpicker.cpp" />
-    <ClCompile Include="src\firstrun.cpp" />
-    <ClCompile Include="src\input.cpp" />
-    <ClCompile Include="src\layout.cpp" />
+    <ClCompile Include="src\app\autostart.cpp" />
+    <ClCompile Include="src\ui\calendar.cpp" />
+    <ClCompile Include="src\ui\appicon.cpp" />
+    <ClCompile Include="src\ui\appearance.cpp" />
+<ClCompile Include="src\ui\heatgrad.cpp" />
+<ClCompile Include="src\core\config.cpp" />
+    <ClCompile Include="src\input\devices.cpp" />
+    <ClCompile Include="src\ui\devpicker.cpp" />
+    <ClCompile Include="src\ui\firstrun.cpp" />
+    <ClCompile Include="src\input\input.cpp" />
+    <ClCompile Include="src\ui\layout.cpp" />
     <ClCompile Include="src\main.cpp" />
-    <ClCompile Include="src\settings.cpp" />
-    <ClCompile Include="src\store.cpp" />
-    <ClCompile Include="src\theme.cpp" />
-    <ClCompile Include="src\ui.cpp" />
-    <ClCompile Include="src\util.cpp" />
-    <ClInclude Include="src\app.h" />
-    <ClInclude Include="src\autostart.h" />
-    <ClInclude Include="src\calendar.h" />
-    <ClInclude Include="src\common.h" />
-    <ClInclude Include="src\appicon.h" />
-    <ClInclude Include="src\appearance.h" />
-<ClInclude Include="src\heatgrad.h" />
-<ClInclude Include="src\config.h" />
-    <ClInclude Include="src\devices.h" />
-    <ClInclude Include="src\devpicker.h" />
-    <ClInclude Include="src\firstrun.h" />
-    <ClInclude Include="src\input.h" />
-    <ClInclude Include="src\layout.h" />
-    <ClInclude Include="src\settings.h" />
-    <ClInclude Include="src\store.h" />
-    <ClInclude Include="src\theme.h" />
-    <ClInclude Include="src\ui.h" />
-    <ClInclude Include="src\util.h" />
+    <ClCompile Include="src\ui\settings.cpp" />
+    <ClCompile Include="src\store\store.cpp" />
+    <ClCompile Include="src\ui\theme.cpp" />
+    <ClCompile Include="src\ui\ui.cpp" />
+    <ClCompile Include="src\core\util.cpp" />
+    <ClInclude Include="src\app\app.h" />
+    <ClInclude Include="src\app\autostart.h" />
+    <ClInclude Include="src\ui\calendar.h" />
+    <ClInclude Include="src\core\common.h" />
+    <ClInclude Include="src\ui\appicon.h" />
+    <ClInclude Include="src\ui\appearance.h" />
+<ClInclude Include="src\ui\heatgrad.h" />
+<ClInclude Include="src\core\config.h" />
+    <ClInclude Include="src\input\devices.h" />
+    <ClInclude Include="src\ui\devpicker.h" />
+    <ClInclude Include="src\ui\firstrun.h" />
+    <ClInclude Include="src\input\input.h" />
+    <ClInclude Include="src\ui\layout.h" />
+    <ClInclude Include="src\ui\settings.h" />
+    <ClInclude Include="src\store\store.h" />
+    <ClInclude Include="src\ui\theme.h" />
+    <ClInclude Include="src\ui\ui.h" />
+    <ClInclude Include="src\core\util.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="res\app.rc" />

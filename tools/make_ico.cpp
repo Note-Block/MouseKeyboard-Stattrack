@@ -7,8 +7,8 @@
 // 用途：exe 的文件图标（资源管理器里看到的那个）只能是静态的，
 //       用默认配色把新设计导出成 .ico，保证和运行时动态图标是同一套几何。
 
-#include "../src/appicon.h"
-#include "../src/theme.h"
+#include "../src/ui/appicon.h"
+#include "../src/ui/theme.h"
 
 #include <windows.h>
 #include <objidl.h>
