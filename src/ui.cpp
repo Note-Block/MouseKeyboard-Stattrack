@@ -707,12 +707,6 @@ HWND Create(HINSTANCE inst) {
     if (!hwnd) return nullptr;
     g_hwnd = hwnd;
     SetWindowTextW(hwnd, APP_TITLE);
-    // 明确设置窗口图标（任务栏/Alt+Tab）
-    HICON big = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 0, 0,
-                                  LR_DEFAULTSIZE);
-    HICON smallIcon = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 16, 16, 0);
-    if (big) SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)big);
-    if (smallIcon) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)smallIcon);
 
     g_layoutReady = true;
     // 恢复上次位置；但坐标必须是“屏幕上真正可见”的，否则居中（防止旧版把最小化坐标存进来）

@@ -1,5 +1,6 @@
 #include "heatgrad.h"
 
+#include "app.h"
 #include "theme.h"
 #include "util.h"
 
@@ -438,6 +439,7 @@ void SetHslChannel(int k, int x) {
 void Commit() {
     ApplyLive();
     theme::SaveHeatGradient();
+    app::RefreshIcons();   // 图标每格取自色带，渐变变要重建
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {

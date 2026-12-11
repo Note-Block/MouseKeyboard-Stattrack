@@ -1,4 +1,5 @@
 #include "app.h"
+#include "appicon.h"
 
 #include "autostart.h"
 #include "calendar.h"
@@ -50,6 +51,18 @@ void UpdateTrayTip() {
                        FmtDist(c.moveM, 2) + L" m";
     if (input::Paused()) tip = APP_NAME L"\n已暂停记录";
     wcsncpy_s(nid.szTip, tip.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
+// 只更新托盘图标的快捷函数
+void TrayRefreshIcon() {
+    if (!g_trayAdded || !g_main) return;
+    NOTIFYICONDATAW nid = {};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = g_main;
+    nid.uID = 1;
+    nid.uFlags = NIF_ICON;
+    nid.hIcon = g_iconSmall ? g_iconSmall : g_iconBig;
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
@@ -168,6 +181,28 @@ void OpenSettings() {
 void ShowFirstRun() {
     if (!g_main) return;
     firstrun::Show(ui::Window() ? ui::Window() : g_main);
+}
+
+void RefreshIcons() {
+    appicon::Build();
+    HICON big = appicon::Big();
+    HICON small = appicon::Small();
+    if (!big || !small) {
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        if (!big) big = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE);
+        if (!small) small = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 16, 16, 0);
+    }
+    g_iconBig = big;
+    g_iconSmall = small;
+    if (HWND w = ui::Window()) {
+        SendMessageW(w, WM_SETICON, ICON_BIG, (LPARAM)big);
+        SendMessageW(w, WM_SETICON, ICON_SMALL, (LPARAM)small);
+    }
+    if (g_main) {
+        SendMessageW(g_main, WM_SETICON, ICON_BIG, (LPARAM)big);
+        SendMessageW(g_main, WM_SETICON, ICON_SMALL, (LPARAM)small);
+    }
+    TrayRefreshIcon();
 }
 
 void ApplySettings() {
@@ -312,9 +347,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
 
     input::Configure();
 
-    g_iconBig = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE);
-    g_iconSmall = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 16, 16, 0);
-
     ui::RegisterClass(inst);
     calendar::RegisterClass(inst);
     settings_ui::RegisterClass(inst);
@@ -333,6 +365,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
     if (!ui::Create(inst)) return 1;
 
     if (!input::Install()) LogLine(L"输入钩子安装失败");
+
+    app::RefreshIcons();   // 按当前配色生成图标（托盘/任务栏跟随主题）
 
     g_autostart = autostart::Query();
     if (!g_autostart && g_cfg.autoInstallTask) {
@@ -360,6 +394,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
     }
 
     store::SaveAll();
+    appicon::Destroy();
     if (g_mutex) CloseHandle(g_mutex);
     return 0;
 }

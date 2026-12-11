@@ -9,6 +9,7 @@ void ToggleMainWindow();
 void RequestQuit();
 void OpenSettings();
 void ShowFirstRun();
+void RefreshIcons();
 void ToggleAutostart();
 bool AutostartEnabled();
 void RefreshTray();

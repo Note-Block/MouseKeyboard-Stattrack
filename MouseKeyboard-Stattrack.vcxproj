@@ -96,6 +96,7 @@
   <ItemGroup>
     <ClCompile Include="src\autostart.cpp" />
     <ClCompile Include="src\calendar.cpp" />
+    <ClCompile Include="src\appicon.cpp" />
     <ClCompile Include="src\appearance.cpp" />
 <ClCompile Include="src\heatgrad.cpp" />
 <ClCompile Include="src\config.cpp" />
@@ -114,6 +115,7 @@
     <ClInclude Include="src\autostart.h" />
     <ClInclude Include="src\calendar.h" />
     <ClInclude Include="src\common.h" />
+    <ClInclude Include="src\appicon.h" />
     <ClInclude Include="src\appearance.h" />
 <ClInclude Include="src\heatgrad.h" />
 <ClInclude Include="src\config.h" />

@@ -1,5 +1,6 @@
 #include "appearance.h"
 
+#include "app.h"
 #include "config.h"
 #include "heatgrad.h"
 #include "theme.h"
@@ -353,6 +354,7 @@ void Commit() {
     g_cfg.themeBg = (GetRValue(p.bg) << 16) | (GetGValue(p.bg) << 8) | GetBValue(p.bg);
     g_cfg.themeBorder = (GetRValue(p.border) << 16) | (GetGValue(p.border) << 8) | GetBValue(p.border);
     SaveSettings();
+    app::RefreshIcons();
 }
 
 void OnEditChanged(int row) {
@@ -476,11 +478,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 PaletteToRows();
                 SyncEdits();
                 RepaintAll();
+                app::RefreshIcons();
                 return 0;
             }
             if (PtInRect(&g_btnCancel, pt)) {
                 theme::SetPalette(g_orig);
                 RepaintAll();
+                app::RefreshIcons();
                 RestoreOwner();
                  DestroyWindow(hwnd);
                 return 0;
@@ -498,6 +502,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (wParam == VK_ESCAPE) {
                 theme::SetPalette(g_orig);
                 RepaintAll();
+                app::RefreshIcons();
                 RestoreOwner();
                  DestroyWindow(hwnd);
                 return 0;
@@ -506,6 +511,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_CLOSE:
             theme::SetPalette(g_orig);
             RepaintAll();
+            app::RefreshIcons();
             RestoreOwner();
              DestroyWindow(hwnd);
             return 0;
