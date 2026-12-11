@@ -335,6 +335,7 @@ void SetChannelFromX(int row, int ch, int x) {
     if (ch == 0) g_rows[row].h = ratio * 360.0;
     else if (ch == 1) g_rows[row].s = ratio * 100.0;
     else g_rows[row].l = ratio * 100.0;
+    ApplyHsl(row);
     ApplyLive();
     SyncEdits();
     RepaintAll();
