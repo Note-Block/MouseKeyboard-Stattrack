@@ -83,8 +83,8 @@ void Layout() {
     const int pad = S(26);
     const int labelX = pad;
     const int ctlX = pad + S(196);
-    const int ctlW = S(150);
-    const int rowH = S(24);
+    const int ctlW = S(176);   // 与按钮同宽
+    const int rowH = S(26);    // 与按钮同高
 
     int rowY[5] = {S(104), S(140), S(176), S(602), S(638)};
     const wchar_t* labels[5] = {L"鼠标 DPI", L"数位板宽 毫米", L"数位板高 毫米",
@@ -103,15 +103,18 @@ void Layout() {
         f.maxV = maxs[i];
         g_fields.push_back(f);
     }
-    g_btnDevice = {ctlX, S(218), ctlX + S(176), S(218) + S(26)};
-    g_btnMap = {ctlX, S(256), ctlX + S(250), S(256) + S(26)};
-    g_btnMouse = {ctlX, S(352), ctlX + S(150), S(352) + S(26)};
-    g_btnTablet = {ctlX, S(390), ctlX + S(150), S(390) + S(26)};
-    g_btnOther = {ctlX, S(428), ctlX + S(240), S(428) + S(26)};
-    g_btnAppearance = {ctlX, S(512), ctlX + S(176), S(512) + S(26)};
-    g_btnOpenDir = {ctlX, S(668), ctlX + S(150), S(668) + S(26)};
-    g_btnRebuild = {ctlX, S(736), ctlX + S(190), S(736) + S(26)};
-    g_btnAutostart = {pad, S(818), pad + S(330), S(818) + S(30)};
+    // 所有控件按钮统一大小（176x26）并左对齐到 ctlX
+    const int btnW = S(176), btnH = S(26);
+    g_btnDevice = {ctlX, S(218), ctlX + btnW, S(218) + btnH};
+    g_btnMap = {ctlX, S(256), ctlX + btnW, S(256) + btnH};
+    g_btnMouse = {ctlX, S(352), ctlX + btnW, S(352) + btnH};
+    g_btnTablet = {ctlX, S(390), ctlX + btnW, S(390) + btnH};
+    g_btnOther = {ctlX, S(428), ctlX + btnW, S(428) + btnH};
+    g_btnAppearance = {ctlX, S(514), ctlX + btnW, S(514) + btnH};
+    g_btnOpenDir = {ctlX, S(668), ctlX + btnW, S(668) + btnH};
+    g_btnRebuild = {ctlX, S(736), ctlX + btnW, S(736) + btnH};
+    // 开机启动左右拉通，与上方分隔线同宽
+    g_btnAutostart = {pad, S(818), g_W - pad, S(818) + S(30)};
     g_btnSave = {g_W - pad - S(212), g_H - pad - S(34), g_W - pad - S(112), g_H - pad};
     g_btnCancel = {g_W - pad - S(100), g_btnSave.top, g_W - pad, g_btnSave.bottom};
     (void)labelX;
@@ -125,6 +128,8 @@ void CreateEdits(HWND parent) {
                                  f.rc.bottom - f.rc.top, parent, nullptr,
                                  GetModuleHandleW(nullptr), nullptr);
         if (f.edit) {
+        SendMessageW(f.edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN,
+                     MAKELONG(S(7), S(7)));
             SendMessageW(f.edit, WM_SETFONT, (WPARAM)g_fonts.body, TRUE);
             SetWindowTextW(f.edit, std::to_wstring(f.value).c_str());
         }
@@ -141,12 +146,13 @@ int ReadField(int i) {
 }
 
 void DrawButton(HDC dc, const RECT& rc, const std::wstring& text, bool active, bool hover) {
-    COLORREF fill = active ? theme::Mix(theme::Bg, theme::Primary, 0.8)
-                           : theme::Mix(theme::Bg, theme::Primary, 0.30);
-    if (hover) fill = theme::Mix(fill, theme::Text, 0.14);
+    // active = 重要按钮（保存）→ 高光色；其余 → 主题色（背景）
+    COLORREF fill = active ? theme::Hot : theme::Bg;
+    if (hover) fill = theme::Mix(fill, active ? theme::OnFill(theme::Hot) : theme::Text, 0.14);
     FillRectC(dc, rc, fill);
-    FrameRectC(dc, rc, active ? theme::Text : theme::Border, 1);
-    DrawTextC(dc, text, rc, g_fonts.body, active ? theme::Text : theme::TextDim,
+    FrameRectC(dc, rc, active ? theme::OnFill(theme::Hot) : theme::Border, 1);
+    DrawTextC(dc, text, rc, g_fonts.body,
+              active ? theme::OnFill(theme::Hot) : theme::Text,
               DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
 }
 
@@ -180,8 +186,15 @@ void PaintAll(HDC dc) {
     // ---- 设备与距离换算 ----
     Section(dc, S(80), L"设备与距离换算");
     for (int i = 0; i < 3; ++i) DrawLabel(dc, S(26), g_fields[i].rc.top + S(2), g_fields[i].label);
-    DrawHint(dc, S(26) + S(196) + S(158), S(104) + S(3), L"像素 ÷ DPI × 0.0254 = 米");
-    DrawHint(dc, S(26) + S(196) + S(158), S(176) + S(3), L"数位板有效区域");
+    DrawHint(dc, S(26) + S(196) + S(186), S(104) + S(3), L"像素 ÷ DPI × 0.0254 = 米");
+    DrawHint(dc, S(26) + S(196) + S(186), S(176) + S(3), L"数位板有效区域");
+
+    // 输入框边框用边框色（用自绘替代 WS_BORDER，颜色才可控）
+    for (const auto& f : g_fields) {
+        RECT fr = f.rc;
+        InflateRect(&fr, 1, 1);
+        FrameRectC(dc, fr, theme::Border, 1);
+    }
 
     DrawLabel(dc, S(26), S(222), L"移动换算方式");
     DrawButton(dc, g_btnDevice, ModeName(g_deviceMode), false, g_hover == 1);
@@ -197,11 +210,11 @@ void PaintAll(HDC dc) {
     DrawLabel(dc, S(26), S(356), L"鼠标");
     { RECT r = {S(26) + S(70), S(358), S(26) + S(196) - S(8), S(358) + S(20)};
       DrawTextLeft(dc, std::to_wstring(devices::CountMouse()) + L" 台", r, g_fonts.tiny, theme::TextDim); }
-    DrawButton(dc, g_btnMouse, L"选择设备…", false, g_hover == 8);
+    DrawButton(dc, g_btnMouse, L"选择设备", false, g_hover == 8);
     DrawLabel(dc, S(26), S(394), L"数位板");
     { RECT r = {S(26) + S(70), S(396), S(26) + S(196) - S(8), S(396) + S(20)};
       DrawTextLeft(dc, std::to_wstring(devices::CountTablet()) + L" 台", r, g_fonts.tiny, theme::TextDim); }
-    DrawButton(dc, g_btnTablet, L"选择设备…", false, g_hover == 9);
+    DrawButton(dc, g_btnTablet, L"选择设备", false, g_hover == 9);
     {
         std::wstring other = L"列出所有设备";
         std::wstring names;
@@ -221,18 +234,28 @@ void PaintAll(HDC dc) {
     Section(dc, S(490), L"外观");
     DrawLabel(dc, S(26), S(516), L"配色");
     {
+        // 5 个很扁的色块（主题 / 高光 / 低光 / 边框 / 字体），与"配色"同行
         const theme::Palette& pl = theme::CurrentPalette();
-        RECT sw = {S(26) + S(70), S(518), S(26) + S(70) + S(40), S(518) + S(18)};
-        FillRectC(dc, sw, pl.primary);
-        FrameRectC(dc, sw, theme::Border, 1);
-        RECT sw2 = {sw.right + S(6), sw.top, sw.right + S(6) + S(24), sw.bottom};
-        FillRectC(dc, sw2, pl.hot);
-        FrameRectC(dc, sw2, theme::Border, 1);
-        RECT sw3 = {sw2.right + S(6), sw.top, sw2.right + S(6) + S(24), sw.bottom};
-        FillRectC(dc, sw3, pl.border);
-        FrameRectC(dc, sw3, theme::Border, 1);
+        const COLORREF swz[5] = {pl.primary, pl.hot, pl.bg, pl.border, pl.text};
+        const int x0 = S(96);
+        const int w = S(18), gap = S(5), h = S(8);
+        const int top = S(520);
+        int x = x0;
+        for (int i = 0; i < 5; ++i) {
+            RECT r = {x, top, x + w, top + h};
+            FillRectC(dc, r, swz[i]);
+            FrameRectC(dc, r, theme::Border, 1);
+            x += w + gap;
+        }
+        // 下方热力图色带：宽度与上面 5 个色块的总宽完全一致
+        RECT band = {x0, top + h + S(3), x - gap, top + h + S(3) + h};
+        for (int bx = band.left; bx < band.right; ++bx) {
+            double pos = (double)(bx - band.left) / (double)(band.right - band.left);
+            FillRectC(dc, {bx, band.top, bx + 1, band.bottom}, theme::HeatAt(pos));
+        }
+        FrameRectC(dc, band, theme::Border, 1);
     }
-    DrawButton(dc, g_btnAppearance, L"自定义配色…", false, g_hover == 11);
+    DrawButton(dc, g_btnAppearance, L"自定义配色", false, g_hover == 11);
 
     // ---- 记录规则 ----
     Section(dc, S(574), L"记录规则");
@@ -246,10 +269,15 @@ void PaintAll(HDC dc) {
 
     // ---- 启动与运行 ----
     Section(dc, S(790), L"启动与运行");
-    DrawButton(dc, g_btnAutostart,
-               app::AutostartEnabled() ? L"开机启动：已开启"
-                                       : L"开机启动：未开启",
-               app::AutostartEnabled(), g_hover == 5);
+    {
+        // 开机启动是“状态开关”而不是重要动作：底色保持主题色，用高光色描边/文字表示已开启
+        const bool on = app::AutostartEnabled();
+        const RECT& r = g_btnAutostart;
+        FillRectC(dc, r, g_hover == 5 ? theme::Mix(theme::Bg, theme::Text, 0.10) : theme::Bg);
+        FrameRectC(dc, r, on ? theme::Hot : theme::Border, 1);
+        DrawTextC(dc, on ? L"开机启动：已开启" : L"开机启动：未开启", r, g_fonts.body,
+                  on ? theme::Hot : theme::Text);
+    }
     DrawSmall(dc, S(26), S(860), L"以任务计划 " APP_TASK_NAME L" 在登录时以最高权限启动，不会弹出 UAC");
 
     // ---- 状态 ----
@@ -315,7 +343,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             SetWindowPos(hwnd, HWND_TOP, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
                          SWP_NOMOVE | SWP_NOACTIVATE);
             CreateFonts(g_fonts, g_dpi);
-            g_editBrush = CreateSolidBrush(RGB(0x22, 0x24, 0x31));
+            g_editBrush = CreateSolidBrush(theme::PanelBg);   // 输入框填充 = 低光色
             g_deviceMode = g_cfg.deviceMode;
             BuildMapOptions();
             Layout();

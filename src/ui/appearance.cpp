@@ -4,6 +4,7 @@
 #include "core/config.h"
 #include "ui/heatgrad.h"
 #include "ui/theme.h"
+#include "ui/ui.h"
 #include "core/util.h"
 
 #include <dwmapi.h>
@@ -12,7 +13,7 @@
 namespace appearance {
 namespace {
 
-constexpr int kRows = 4;
+constexpr int kRows = 5;
 
 struct RowState {
     COLORREF color = 0;  // 当前颜色（真实值，避免 HSL 往返漂移）
@@ -23,6 +24,7 @@ struct RowState {
     RECT     slider[3] = {};
     RECT     track[3] = {};
     RECT     num[3] = {};
+    RECT     editRect{};      // 十六进制输入框的矩形（自绘边框用）
     HWND     edit = nullptr;
     HWND     numEdit[3] = {};
 };
@@ -44,8 +46,7 @@ RowState g_rows[kRows];
 theme::Palette g_orig;
 RECT   g_btnReset{}, g_btnCancel{}, g_btnDone{}, g_btnGrad{};
 bool   g_updatingEdit = false;
-const wchar_t* kNames[kRows] = {L"主题色", L"高光色", L"低光色", L"边框色"};
-const wchar_t* kHints[kRows] = {L"按钮与面板", L"主页高亮信息", L"整体底色", L"边线"};
+const wchar_t* kNames[kRows] = {L"主题色", L"高光色", L"低光色", L"边框色", L"字体色"};
 
 int S(int v) { return (int)lround(v * g_s); }
 
@@ -154,6 +155,7 @@ void PaletteToRows() {
     SetRowFromColor(1, p.hot);
     SetRowFromColor(2, p.bg);
     SetRowFromColor(3, p.border);
+    SetRowFromColor(4, p.text);
 }
 
 theme::Palette RowsToPalette() {
@@ -162,6 +164,7 @@ theme::Palette RowsToPalette() {
     p.hot     = RowColor(1);
     p.bg      = RowColor(2);
     p.border  = RowColor(3);
+    p.text    = RowColor(4);
     return p;
 }
 
@@ -181,7 +184,10 @@ void SyncEdits() {
     g_updatingEdit = false;
 }
 
-void ApplyLive() { theme::SetPalette(RowsToPalette()); }
+void ApplyLive() {
+    theme::SetPalette(RowsToPalette());
+    ui::RefreshFrameTheme();   // 标题栏/边框颜色跟着实时变化
+}
 
 BOOL CALLBACK RepaintProc(HWND h, LPARAM) {
     InvalidateRect(h, nullptr, TRUE);
@@ -205,10 +211,11 @@ void Layout() {
             int sy = y + S(6) + c * S(16);
             g_rows[i].track[c] = {sx, sy + S(4), sx + sw, sy + S(8)};
             g_rows[i].slider[c] = {sx - S(2), sy - S(2), sx + sw + S(8), sy + S(14)};
-            g_rows[i].num[c] = {S(166), sy - S(2), S(166) + S(56), sy + S(14)};
+            g_rows[i].num[c] = {S(166), sy - S(1), S(166) + S(56), sy + S(13)};
         }
         int ex = g_W - S(112);
         RECT er = {ex, y + S(20), ex + S(88), y + S(42)};
+        g_rows[i].editRect = er;
         if (g_rows[i].edit) {
             SetWindowPos(g_rows[i].edit, nullptr, er.left, er.top, er.right - er.left,
                          er.bottom - er.top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -240,13 +247,13 @@ void CreateEdits() {
         int y = S(66) + i * S(64);
         int ex = g_W - S(112);
         g_rows[i].edit = CreateWindowExW(
-            0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL | ES_UPPERCASE,
+            0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | ES_UPPERCASE,
             ex, y + S(20), S(88), S(22), g_hwnd, (HMENU)(INT_PTR)(100 + i),
             GetModuleHandleW(nullptr), nullptr);
         for (int c = 0; c < 3; ++c) {
             g_rows[i].numEdit[c] = CreateWindowExW(
-                0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_CENTER,
-                g_rows[i].num[c].left, g_rows[i].num[c].top, S(56), S(16), g_hwnd,
+                0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_CENTER,
+                g_rows[i].num[c].left, g_rows[i].num[c].top, S(56), S(14), g_hwnd,
                 (HMENU)(INT_PTR)(400 + i * 3 + c), GetModuleHandleW(nullptr), nullptr);
             if (g_rows[i].numEdit[c]) {
                 SendMessageW(g_rows[i].numEdit[c], WM_SETFONT, (WPARAM)g_fonts.tiny, TRUE);
@@ -294,8 +301,6 @@ void PaintAll(HDC dc) {
         int y = S(66) + i * S(64);
         RECT nr = {S(20), y + S(2), S(100), y + S(22)};
         DrawTextLeft(dc, kNames[i], nr, g_fonts.body, theme::Text);
-        RECT hr = {S(20), y + S(22), S(100), y + S(38)};
-        DrawTextLeft(dc, kHints[i], hr, g_fonts.tiny, theme::TextFaint);
 
         COLORREF c = RowColor(i);
         FillRectC(dc, g_rows[i].swatch, c);
@@ -315,11 +320,22 @@ void PaintAll(HDC dc) {
         DrawTextLeft(dc, L"十六进制", xr, g_fonts.tiny, theme::TextFaint);
     }
 
+    // 输入框边框（边框色，自绘在控件外侧）
+    for (int i = 0; i < kRows; ++i) {
+        RECT r = g_rows[i].editRect;
+        InflateRect(&r, 1, 1);
+        FrameRectC(dc, r, theme::Border, 1);
+        for (int c = 0; c < 3; ++c) {
+            RECT n = g_rows[i].num[c];
+            InflateRect(&n, 1, 1);
+            FrameRectC(dc, n, theme::Border, 1);
+        }
+    }
+
     auto btn = [&](const RECT& rc, const wchar_t* text, bool primary) {
-        FillRectC(dc, rc, primary ? theme::Mix(theme::Bg, theme::Primary, 0.75)
-                                  : theme::Mix(theme::Bg, theme::Primary, 0.35));
-        FrameRectC(dc, rc, primary ? theme::Text : theme::Border, 1);
-        DrawTextC(dc, text, rc, g_fonts.body, primary ? theme::Text : theme::TextDim);
+        FillRectC(dc, rc, primary ? theme::Hot : theme::Bg);   // 重要按钮用高光色，其余用主题色
+        FrameRectC(dc, rc, primary ? theme::OnFill(theme::Hot) : theme::Border, 1);
+        DrawTextC(dc, text, rc, g_fonts.body, primary ? theme::OnFill(theme::Hot) : theme::Text);
     };
     btn(g_btnReset, L"重置", false);
     btn(g_btnGrad, L"热力图色带", false);
@@ -354,6 +370,7 @@ void Commit() {
     g_cfg.themeHot = (GetRValue(p.hot) << 16) | (GetGValue(p.hot) << 8) | GetBValue(p.hot);
     g_cfg.themeBg = (GetRValue(p.bg) << 16) | (GetGValue(p.bg) << 8) | GetBValue(p.bg);
     g_cfg.themeBorder = (GetRValue(p.border) << 16) | (GetGValue(p.border) << 8) | GetBValue(p.border);
+    g_cfg.themeText = (GetRValue(p.text) << 16) | (GetGValue(p.text) << 8) | GetBValue(p.text);
     SaveSettings();
     app::RefreshIcons();
 }
@@ -424,11 +441,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         case WM_CTLCOLOREDIT: {
+            // 输入框：填充低光色、文字字体色（边框由 PaintAll 用边框色自绘）
             HDC dc = (HDC)wParam;
             static HBRUSH br = nullptr;
-            if (br) DeleteObject(br);
-            br = CreateSolidBrush(theme::Mix(theme::Bg, theme::Border, 0.12));
-            SetBkColor(dc, theme::Mix(theme::Bg, theme::Border, 0.12));
+            static COLORREF brc = 0;
+            if (!br || brc != theme::PanelBg) {
+                if (br) DeleteObject(br);
+                br = CreateSolidBrush(theme::PanelBg);
+                brc = theme::PanelBg;
+            }
+            SetBkColor(dc, theme::PanelBg);
             SetTextColor(dc, theme::Text);
             return (LRESULT)br;
         }

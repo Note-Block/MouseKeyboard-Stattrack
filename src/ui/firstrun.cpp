@@ -76,10 +76,9 @@ void PaintAll(HDC dc) {
     SelectObject(dc, old);
 
     auto drawBtn = [&](const RECT& rc, const wchar_t* text, bool primary) {
-        FillRectC(dc, rc, primary ? theme::Mix(theme::Bg, theme::Primary, 0.75)
-                                  : theme::Mix(theme::Bg, theme::Primary, 0.30));
-        FrameRectC(dc, rc, primary ? theme::Text : theme::Border, 1);
-        DrawTextC(dc, text, rc, g_fonts.body, primary ? theme::Text : theme::TextDim);
+        FillRectC(dc, rc, primary ? theme::Hot : theme::Bg);
+        FrameRectC(dc, rc, primary ? theme::OnFill(theme::Hot) : theme::Border, 1);
+        DrawTextC(dc, text, rc, g_fonts.body, primary ? theme::OnFill(theme::Hot) : theme::Text);
     };
     drawBtn(g_btnSettings, L"设置", false);
     drawBtn(g_btnOk, L"OK", true);

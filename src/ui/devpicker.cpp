@@ -226,7 +226,7 @@ void PaintAll(HDC dc) {
                      g_fonts.label, theme::TextDim);
     }
 
-    FillRectC(dc, g_btnDone, theme::Mix(theme::Bg, theme::Primary, 0.6));
+    FillRectC(dc, g_btnDone, theme::Hot);   // 重要按钮 = 高光色
     FrameRectC(dc, g_btnDone, theme::Border, 1);
     DrawTextC(dc, L"完成", g_btnDone, g_fonts.body, theme::Text);
 }

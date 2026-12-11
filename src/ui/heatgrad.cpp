@@ -342,13 +342,12 @@ void PaintAll(HDC dc) {
     }
 
     auto btn = [&](const RECT& rc, const wchar_t* text, bool primary, bool enabled = true) {
-        FillRectC(dc, rc, primary ? theme::Mix(theme::Bg, theme::Primary, 0.75)
-                                  : theme::Mix(theme::Bg, theme::Primary, 0.35));
-        FrameRectC(dc, rc, enabled ? (primary ? theme::Text : theme::Border)
+        FillRectC(dc, rc, primary ? theme::Hot : theme::Bg);   // 重要按钮用高光色
+        FrameRectC(dc, rc, enabled ? (primary ? theme::OnFill(theme::Hot) : theme::Border)
                                    : theme::Mix(theme::Border, theme::Bg, 0.6), 1);
         DrawTextC(dc, text, rc, g_fonts.body,
-                  enabled ? (primary ? theme::Text : theme::TextDim)
-                          : theme::Mix(theme::TextDim, theme::Bg, 0.55));
+                  enabled ? (primary ? theme::OnFill(theme::Hot) : theme::Text)
+                          : theme::Mix(theme::Text, theme::Bg, 0.55));
     };
     bool canDel = g_model.colors.size() > 2 &&
                   ((!g_midSelected && g_selIdx > 0 && g_selIdx < (int)g_model.colors.size() - 1) ||
