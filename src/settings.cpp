@@ -438,7 +438,7 @@ void RegisterClass(HINSTANCE inst) {
     wc.lpszClassName = APP_CLASS_SET;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(IDI_APP));
-    wc.style = CS_DROPSHADOW;
+    wc.style = 0;
     RegisterClassExW(&wc);
 }
 
