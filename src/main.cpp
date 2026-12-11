@@ -203,6 +203,7 @@ void RefreshIcons() {
         SendMessageW(g_main, WM_SETICON, ICON_SMALL, (LPARAM)small);
     }
     TrayRefreshIcon();
+    ui::RefreshFrameTheme();   // 标题栏/边框颜色也要立刻跟上
 }
 
 void ApplySettings() {

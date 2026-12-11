@@ -352,8 +352,9 @@ void DrawKeyboard(HDC dc) {
         FillRectC(dc, rc, fill);
         COLORREF keyBorder = t > 0.62 ? theme::Border : theme::KeyBorder;
         FrameRectC(dc, rc, keyBorder, 1);
-        COLORREF labelColor = theme::OnFill(fill);
-        COLORREF countColor = cnt ? theme::OnFillDim(fill) : theme::TextFaint;
+        // 键帽上的键名与计数都用字体色；若与键帽填充太接近则自动翻转亮度
+        COLORREF labelColor = theme::OnKeycap(fill);
+        COLORREF countColor = theme::OnKeycap(fill);
 
         int h = rc.bottom - rc.top;
         int w = rc.right - rc.left;
@@ -679,6 +680,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 }
 
 } // namespace
+
+// 配色变化后立刻把标题栏/边框颜色刷上去（否则要重启才生效）
+void RefreshFrameTheme() {
+    if (!g_hwnd) return;
+    ApplyDarkFrame(g_hwnd);
+    // DWM 属性改了之后还要让非客户区重画一遍
+    SetWindowPos(g_hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    RedrawWindow(g_hwnd, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW);
+}
 
 void RegisterClass(HINSTANCE inst) {
     WNDCLASSEXW wc = {sizeof(wc)};
