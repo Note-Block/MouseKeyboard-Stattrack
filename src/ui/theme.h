@@ -3,11 +3,18 @@
 
 namespace theme {
 
+// 5 个可配置颜色，全部由用户控制，没有任何自动派生：
+//   primary 主题色 = 窗口背景
+//   bg      低光色 = 面板等深色背景
+//   hot     高光色 = 重要按钮 / 键帽计数 / 面板单位小字
+//   border  边框色 = 所有线框 / 面板标签小字
+//   text    字体色 = 其余文字
 struct Palette {
-    COLORREF primary = RGB(0x29, 0x35, 0x5a); // 主题色
-    COLORREF hot     = RGB(0x6d, 0x8f, 0xf2); // 高亮色
-    COLORREF bg      = RGB(0x1a, 0x1b, 0x26); // 低光色
-    COLORREF border  = RGB(0xa9, 0xaf, 0xcd); // 边框色
+    COLORREF primary = RGB(0x1a, 0x1b, 0x26); // 主题色（背景）
+    COLORREF hot     = RGB(0x6d, 0x8f, 0xf2); // 高光色
+    COLORREF bg      = RGB(0x13, 0x14, 0x1c); // 低光色（面板背景）
+    COLORREF border  = RGB(0x6f, 0x78, 0x99); // 边框色
+    COLORREF text    = RGB(0xcd, 0xd2, 0xe6); // 字体色
 };
 
 Palette DefaultPalette();
@@ -51,6 +58,7 @@ COLORREF HeatAt(double pos);                      // pos 0=最热 1=最冷（编
 int      Luma(COLORREF c);              // 亮度 0..255
 COLORREF OnFill(COLORREF fill);         // 填充色上的主文字色
 COLORREF OnFillDim(COLORREF fill);      // 填充色上的次要文字色
+COLORREF OnKeycap(COLORREF fill);      // 键帽文字：字体色；与键帽太接近时翻转亮度
 
 } // namespace theme
 

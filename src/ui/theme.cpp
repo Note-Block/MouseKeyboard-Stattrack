@@ -41,15 +41,15 @@ void DestroyFonts(Fonts& f) {
 namespace theme {
 
 COLORREF Bg        = RGB(0x1a, 0x1b, 0x26);
-COLORREF Primary   = RGB(0x29, 0x35, 0x5a);
-COLORREF Border    = RGB(0xa9, 0xaf, 0xcd);
+COLORREF Primary   = RGB(0x1a, 0x1b, 0x26);
+COLORREF Border    = RGB(0x6f, 0x78, 0x99);
 COLORREF Hot       = RGB(0x6d, 0x8f, 0xf2);
 COLORREF PanelBg   = RGB(0x13, 0x14, 0x1c);
 COLORREF Text      = RGB(0xcd, 0xd2, 0xe6);
-COLORREF TextDim   = RGB(0x7a, 0x7e, 0x96);
-COLORREF TextFaint = RGB(0x40, 0x42, 0x5a);
+COLORREF TextDim   = RGB(0x6f, 0x78, 0x99);
+COLORREF TextFaint = RGB(0x6d, 0x8f, 0xf2);
 COLORREF KeyBorder = RGB(0x6f, 0x78, 0x99);
-COLORREF Hover     = RGB(0x36, 0x41, 0x65);
+COLORREF Hover     = RGB(0x3c, 0x42, 0x50);
 
 namespace {
 Palette      g_pal;
@@ -69,14 +69,20 @@ void SetPalette(const Palette& p) {
     Bg      = p.bg;
     Border  = p.border;
 
-    // 派生色：保证换配色后整体仍然协调、可读
-    bool darkBg = Luma(Bg) < 128;
-    Text      = darkBg ? RGB(0xcd, 0xd2, 0xe6) : RGB(0x2b, 0x2f, 0x3e);
-    TextDim   = Mix(Border, Bg, 0.36);
-    TextFaint = Mix(Border, Bg, 0.74);
-    PanelBg   = Mix(Bg, RGB(0, 0, 0), 0.25);
-    KeyBorder = Mix(Primary, Border, 0.55);
-    Hover     = Mix(Primary, Border, 0.10);
+    // 不再派生任何颜色：5 个颜色全部由用户控制
+    //   Bg      = 主题色（窗口背景）
+    //   PanelBg = 低光色（面板背景）
+    //   Text    = 字体色；TextDim 用边框色（面板标签小字）；TextFaint 用高光色（单位/计数）
+    Bg        = p.primary;
+    Primary   = p.primary;
+    PanelBg   = p.bg;
+    Border    = p.border;
+    Hot       = p.hot;
+    Text      = p.text;
+    TextDim   = p.border;
+    TextFaint = p.hot;
+    KeyBorder = p.border;
+    Hover     = p.border;
 
     // 没手动改过热力图渐变时，让它跟着配色走（高光色 → 低光色）
     if (!g_gradCustomized) {
@@ -126,9 +132,9 @@ COLORREF ColorAt(const HeatGradient& g, double pos) {
 HeatGradient DefaultHeatGradient() {
     HeatGradient g;
     // 与旧版 Heat() 完全一致的三段：低光色 → 主题色 → 高光色
-    g.colors.push_back({0.0, Hot, 0.5});      // 最热
-    g.colors.push_back({0.5, Primary, 0.5});  // 中段
-    g.colors.push_back({1.0, Bg, 0.5});       // 最冷（底色）
+    g.colors.push_back({0.0, Hot, 0.5});                        // 最热
+    g.colors.push_back({0.5, Mix(Hot, Bg, 0.62), 0.5});          // 中段
+    g.colors.push_back({1.0, PanelBg, 0.5});                     // 最冷（未按下的键帽 = 低光色）
     return g;
 }
 
@@ -208,6 +214,14 @@ COLORREF OnFill(COLORREF fill) {
     if (l > 132) return RGB(0x10, 0x12, 0x1c);
     if (l > 62) return RGB(0xf2, 0xf5, 0xff);
     return Text;
+}
+
+// 键帽文字用字体色；如果和键帽填充色太接近（对比不足），翻转一次亮度保证可读
+COLORREF OnKeycap(COLORREF fill) {
+    int lf = Luma(fill);
+    int lt = Luma(Text);
+    if (std::abs(lf - lt) >= 64) return Text;
+    return (lf < 128) ? RGB(0xf2, 0xf5, 0xff) : RGB(0x10, 0x12, 0x1a);
 }
 
 COLORREF OnFillDim(COLORREF fill) {

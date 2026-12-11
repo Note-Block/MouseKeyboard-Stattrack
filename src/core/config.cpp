@@ -45,10 +45,15 @@ void LoadSettings() {
     g_cfg.paused = IniGetInt(f, L"state", L"paused", 0);
     g_cfg.firstRunDone = IniGetInt(f, L"state", L"first_run_done", 0);
     g_cfg.autoInstallTask = IniGetInt(f, L"startup", L"auto_install", 1);
-    g_cfg.themePrimary = IniGetColor(f, L"theme", L"primary", 0x29355a);
-    g_cfg.themeHot     = IniGetColor(f, L"theme", L"hot", 0x6d8ff2);
-    g_cfg.themeBg      = IniGetColor(f, L"theme", L"bg", 0x1a1b26);
-    g_cfg.themeBorder  = IniGetColor(f, L"theme", L"border", 0xa9afcd);
+    // 配色：只有存过 text 键才认为配置文件是新语义（5 色），
+    // 否则沿用默认值，避免旧配置（主题色=面板蓝）被误当成背景色
+    if (!IniGetStr(f, L"theme", L"text", L"").empty()) {
+        g_cfg.themePrimary = IniGetColor(f, L"theme", L"primary", 0x1a1b26);
+        g_cfg.themeHot     = IniGetColor(f, L"theme", L"hot", 0x6d8ff2);
+        g_cfg.themeBg      = IniGetColor(f, L"theme", L"bg", 0x13141c);
+        g_cfg.themeBorder  = IniGetColor(f, L"theme", L"border", 0x6f7899);
+        g_cfg.themeText    = IniGetColor(f, L"theme", L"text", 0xcdd2e6);
+    }
     g_cfg.winX = IniGetInt(f, L"window", L"x", INT_MIN);
     g_cfg.winScale = IniGetInt(f, L"window", L"scale", 100);
     if (g_cfg.winScale < 50) g_cfg.winScale = 50;
@@ -72,6 +77,7 @@ void SaveSettings() {
     IniSetColor(f, L"theme", L"hot", g_cfg.themeHot);
     IniSetColor(f, L"theme", L"bg", g_cfg.themeBg);
     IniSetColor(f, L"theme", L"border", g_cfg.themeBorder);
+    IniSetColor(f, L"theme", L"text", g_cfg.themeText);
 }
 
 static COLORREF FromInt(int rgb) {
@@ -84,6 +90,7 @@ theme::Palette PaletteFromSettings() {
     p.hot     = FromInt(g_cfg.themeHot);
     p.bg      = FromInt(g_cfg.themeBg);
     p.border  = FromInt(g_cfg.themeBorder);
+    p.text    = FromInt(g_cfg.themeText);
     return p;
 }
 

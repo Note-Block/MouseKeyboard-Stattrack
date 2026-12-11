@@ -16,10 +16,11 @@ struct Settings {
     int    winScale = 100;                 // 主窗口缩放百分比（50~200）
     int    autoInstallTask = 1;            // 启动时自动注册开机启动任务（仅当任务不存在）
     // 外观配色（0xRRGGBB 形式存盘，见 theme::Palette）
-    int    themePrimary = 0x29355a;   // 主题色
-    int    themeHot     = 0x6d8ff2;   // 高亮色
-    int    themeBg      = 0x1a1b26;   // 低光色（底色）
-    int    themeBorder  = 0xa9afcd;   // 边框色
+    int    themePrimary = 0x1a1b26;   // 主题色（窗口背景）
+    int    themeHot     = 0x6d8ff2;   // 高光色
+    int    themeBg      = 0x13141c;   // 低光色（面板背景）
+    int    themeBorder  = 0x6f7899;   // 边框色
+int    themeText    = 0xcdd2e6;   // 字体色
 };
 
 extern Settings g_cfg;
