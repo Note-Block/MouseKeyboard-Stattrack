@@ -19,4 +19,5 @@ void Paint(HDC dst, const RECT& rc, const Params& p, double zoom, POINT offset);
 // 世界范围（虚拟桌面物理像素，含显示器与记录网格的外接矩形）
 RECT WorldRect(const Params& p);
 
+
 } // namespace cursorheat

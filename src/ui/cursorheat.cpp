@@ -37,7 +37,6 @@ RECT MonitorsUnion() {
     return a.init ? a.r : RECT{0, 0, 1920, 1080};
 }
 
-// ---------------------------------------------------------------- 盒式模糊（uint64，可分离）
 // ---------------------------------------------------------------- 盒式模糊（double，可分离）
 // 用 double 保留小数：点击只有 1~2 次，整数除法会把小计数归零导致热力消失
 void BoxBlur(const std::vector<double>& src, std::vector<double>& dst, int w, int h, int r) {
@@ -78,8 +77,9 @@ void BoxBlur(const std::vector<double>& src, std::vector<double>& dst, int w, in
 struct Cache {
     uint32_t dayKey = 0;
     bool     move = false;
-    int      range = -1, hardness = -1;
+    int      range = -1, hardness = -1, radiusCells = -1;
     uint64_t stamp = 0;
+    COLORREF bg = 0;
     HDC      dc = nullptr;
     HBITMAP  bmp = nullptr;
     HGDIOBJ  old = nullptr;
@@ -94,22 +94,26 @@ void FreeCache() {
     g_cache = Cache{};
 }
 
-const Cache* HeatBitmap(const Params& p) {
+const Cache* HeatBitmap(const Params& p, double baseScale) {
     cursorstore::GridView v;
     if (!cursorstore::GetView(p.dayKey, v) || !v.valid || v.w <= 0 || v.h <= 0) {
         FreeCache();
         return nullptr;
     }
     const uint64_t stamp = cursorstore::DataStamp();
+    // 笔刷半径按「默认缩放(zoom=1)下的显示像素」换算，保证小面板上也能看见
+    const int radiusCells =
+        std::max(1, (int)lround((double)std::max(1, p.range) / std::max(0.01, baseScale) / v.cellPx));
     if (g_cache.dc && g_cache.dayKey == p.dayKey && g_cache.move == p.move &&
-        g_cache.range == p.range && g_cache.hardness == p.hardness && g_cache.stamp == stamp) {
+        g_cache.range == p.range && g_cache.hardness == p.hardness && g_cache.stamp == stamp &&
+        g_cache.radiusCells == radiusCells && g_cache.bg == theme::Bg) {
         return &g_cache;
     }
 
     const uint32_t* grid = p.move ? v.move : v.click;
     const size_t cells = (size_t)v.w * v.h;
 
-    const int r = std::max(1, p.range / v.cellPx);        // 实心圆半径（格）
+    const int r = radiusCells;                            // 实心圆半径（格）
     const int rSoft = std::max(1, r / 2);                 // 软边半径（格）
 
     std::vector<double> density(cells);
@@ -147,27 +151,30 @@ const Cache* HeatBitmap(const Params& p) {
     HGDIOBJ old = SelectObject(dc, bmp);
     uint32_t* px = (uint32_t*)bits;
 
-    if (maxV <= 0) {
-        memset(px, 0, cells * 4);
-    } else {
-        for (size_t i = 0; i < cells; ++i) {
-            double d = final[i];
-            if (d <= 0) {
-                px[i] = 0;   // 无数据：透明，不上色
-                continue;
-            }
-            double t = d / maxV;                    // 1 = 最热
-            COLORREF c = theme::HeatAt(1.0 - t);   // 最热→pos0，最冷→pos1
-            int R = GetRValue(c), G = GetGValue(c), B = GetBValue(c);
-            px[i] = 0xFF000000u | ((uint32_t)R << 16) | ((uint32_t)G << 8) | (uint32_t)B;
+    const COLORREF bg = theme::Bg;
+    const int bgR = GetRValue(bg), bgG = GetGValue(bg), bgB = GetBValue(bg);
+    const uint32_t bgPx = 0xFF000000u | ((uint32_t)bgR << 16) | ((uint32_t)bgG << 8) | (uint32_t)bgB;
+    // 盒式模糊滑动窗口有浮点累加残差，会留下深色条纹；小于相对阈值的当作无数据
+    const double eps = maxV * 1e-4;
+    for (size_t i = 0; i < cells; ++i) {
+        double d = (maxV <= 0) ? 0.0 : final[i];
+        if (d <= eps) {
+            px[i] = bgPx;   // 无数据（或数值噪声）：用背景色
+            continue;
         }
+        double t = d / maxV;                    // 1 = 最热
+        COLORREF c = theme::HeatAt(1.0 - t);   // 最热→pos0，最冷→pos1
+        int R = GetRValue(c), G = GetGValue(c), B = GetBValue(c);
+        px[i] = 0xFF000000u | ((uint32_t)R << 16) | ((uint32_t)G << 8) | (uint32_t)B;
     }
 
     g_cache.dayKey = p.dayKey;
     g_cache.move = p.move;
     g_cache.range = p.range;
     g_cache.hardness = p.hardness;
+    g_cache.radiusCells = radiusCells;
     g_cache.stamp = stamp;
+    g_cache.bg = bg;
     g_cache.bmp = bmp;
     g_cache.dc = dc;
     g_cache.old = old;
@@ -203,15 +210,9 @@ void DashedRect(HDC dc, const RECT& r, COLORREF c, int dash, int gap) {
 } // namespace
 
 RECT WorldRect(const Params& p) {
+    (void)p;
     RECT world = MonitorsUnion();
-    cursorstore::GridView v;
-    if (cursorstore::GetView(p.dayKey, v) && v.valid) {
-        RECT g = {v.originX, v.originY, v.originX + v.w * v.cellPx, v.originY + v.h * v.cellPx};
-        world.left = std::min(world.left, g.left);
-        world.top = std::min(world.top, g.top);
-        world.right = std::max(world.right, g.right);
-        world.bottom = std::max(world.bottom, g.bottom);
-    }
+    InflateRect(&world, 64, 64);   // 少量边距，避免显示器虚线贴边
     if (world.right <= world.left) world.right = world.left + 1920;
     if (world.bottom <= world.top) world.bottom = world.top + 1080;
     return world;
@@ -230,8 +231,8 @@ void Paint(HDC dst, const RECT& rc, const Params& p, double zoom, POINT offset) 
     const double panelW = rc.right - rc.left;
     const double panelH = rc.bottom - rc.top;
     const double margin = 16.0;
-    double scale = std::min((panelW - 2 * margin) / worldW, (panelH - 2 * margin) / worldH);
-    scale *= std::max(0.05, zoom);
+    const double baseScale = std::min((panelW - 2 * margin) / worldW, (panelH - 2 * margin) / worldH);
+    double scale = baseScale * std::max(0.05, zoom);
     const double cx = rc.left + panelW / 2.0 + offset.x;
     const double cy = rc.top + panelH / 2.0 + offset.y;
     const double wx = (world.left + world.right) / 2.0;
@@ -241,7 +242,7 @@ void Paint(HDC dst, const RECT& rc, const Params& p, double zoom, POINT offset) 
     auto ty = [&](int y) { return (int)lround(cy + (y - wy) * scale); };
 
     // 热力（先画，虚线画在其上）
-    const Cache* hb = HeatBitmap(p);
+    const Cache* hb = HeatBitmap(p, baseScale);
     if (hb && hb->dc) {
         cursorstore::GridView v;
         if (cursorstore::GetView(p.dayKey, v) && v.valid) {
@@ -249,9 +250,10 @@ void Paint(HDC dst, const RECT& rc, const Params& p, double zoom, POINT offset) 
                       v.originY + v.h * v.cellPx};
             RECT d = {tx(g.left), ty(g.top), tx(g.right), ty(g.bottom)};
             if (d.right > d.left && d.bottom > d.top) {
-                BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-                AlphaBlend(dst, d.left, d.top, d.right - d.left, d.bottom - d.top, hb->dc, 0, 0,
-                           hb->w, hb->h, bf);
+                SetStretchBltMode(dst, HALFTONE);
+                SetBrushOrgEx(dst, 0, 0, nullptr);
+                StretchBlt(dst, d.left, d.top, d.right - d.left, d.bottom - d.top, hb->dc, 0, 0,
+                           hb->w, hb->h, SRCCOPY);
             }
         }
     }

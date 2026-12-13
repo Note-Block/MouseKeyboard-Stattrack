@@ -345,11 +345,17 @@ bool Init() {
     if (!ReadSpace(DayPath(0), g_total)) g_total = MakeInitialSpace();
     CoverRect(g_total, uni);
 
-    // 兜底：旧版本总计未实时累计，可能为空；若今日有数据则用今日补上
-    if (SumOf(g_total, false) == 0 && SumOf(g_total, true) == 0 &&
-        (SumOf(g_today, false) > 0 || SumOf(g_today, true) > 0)) {
-        g_total = g_today;
-        LogLine(L"cursor store: total.dat empty, seeded from today");
+    // 兜底：旧版本数据可能导致总计为空或坐标空间与今日不一致，统一重建为与今日一致
+    {
+        const bool totalEmpty = (SumOf(g_total, false) == 0 && SumOf(g_total, true) == 0);
+        const bool todayHasData = (SumOf(g_today, false) > 0 || SumOf(g_today, true) > 0);
+        const bool spaceMismatch = (g_total.originX != g_today.originX || g_total.originY != g_today.originY ||
+                                    g_total.w != g_today.w || g_total.h != g_today.h);
+        if ((totalEmpty && todayHasData) || spaceMismatch) {
+            g_total = g_today;
+            LogLine(L"cursor store: total rebuilt from today (empty=%d mismatch=%d)",
+                    (int)(totalEmpty && todayHasData), (int)spaceMismatch);
+        }
     }
 
     g_cache.clear();
