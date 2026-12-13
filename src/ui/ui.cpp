@@ -157,7 +157,9 @@ void ComputeGeom(HWND hwnd) {
     g.W = GeomWidthAt(s);
     g.H = GeomHeightAt(s);
 
-    g.panel = {g.pad, g.pad, g.W - g.pad, g.pad + g.panelH};
+    // 顶部信息栏宽度跟随键盘，不横跨右侧热力面板
+    int kbRight = g.pad + kbl::Cols * g.key + (kbl::Cols - 1) * g.gap;
+    g.panel = {g.pad, g.pad, kbRight, g.pad + g.panelH};
     int dateW = (int)lround(232 * g.s);
     g.date = {g.panel.left + 2, g.panel.top + 2, g.panel.left + dateW, g.panel.bottom - 2};
 
@@ -197,13 +199,12 @@ void ComputeGeom(HWND hwnd) {
         int heatW = (int)lround(heatH * 16.0 / 9.0);
         g.heatPanel = {g.kb.right + heatGap, g.panel.top, g.kb.right + heatGap + heatW, g.kb.bottom};
     }
-    // 切换按钮：第一排键右侧空白区
+    // 切换按钮：中心对齐「设置/总计」之间的空隙，高度居中于第一排键
     {
         int bh = g.btnTotal.bottom - g.btnTotal.top;
         int bw = g.btnTotal.right - g.btnSettings.left;   // 设置+空隙+总计
-        int blankL = g.kb.left + (int)lround(18.5 * (g.key + g.gap));
-        int blankR = g.kb.right;
-        int x = blankL + ((blankR - blankL) - bw) / 2;
+        int cx = (g.btnSettings.right + g.btnTotal.left) / 2;
+        int x = cx - bw / 2;
         int y = g.kb.top + (g.key - bh) / 2;
         g.btnHeat = {x, y, x + bw, y + bh};
     }

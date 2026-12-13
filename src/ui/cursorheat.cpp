@@ -217,6 +217,10 @@ RECT WorldRect(const Params& p) {
 void Paint(HDC dst, const RECT& rc, const Params& p, double zoom, POINT offset) {
     FillRectC(dst, rc, theme::Bg);
 
+    // 裁剪到面板，避免平移缩放时把显示器虚线/热力画到面板外
+    const int save = SaveDC(dst);
+    IntersectClipRect(dst, rc.left, rc.top, rc.right, rc.bottom);
+
     const RECT world = WorldRect(p);
     const double worldW = world.right - world.left;
     const double worldH = world.bottom - world.top;
@@ -270,6 +274,8 @@ void Paint(HDC dst, const RECT& rc, const Params& p, double zoom, POINT offset) 
             }
         }
     }
+
+    RestoreDC(dst, save);
 }
 
 } // namespace cursorheat
