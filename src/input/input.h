@@ -10,6 +10,7 @@ struct DeviceStatus {
 };
 
 void Configure();   // 读取 g_cfg：DPI、板面尺寸、模式、映射矩形
+void DrainCursorPoints();   // 把钩子线程采到的光标点搬到主线程（主定时器调用）
 bool Install();
 void Uninstall();
 void SetPaused(bool paused);

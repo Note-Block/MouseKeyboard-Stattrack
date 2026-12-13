@@ -51,6 +51,11 @@ void LoadSettings() {
     g_cfg.themeBg      = IniGetColor(f, L"theme", L"bg", 0x13141c);
     g_cfg.themeBorder  = IniGetColor(f, L"theme", L"border", 0x6f7899);
     g_cfg.themeText    = IniGetColor(f, L"theme", L"text", 0xcdd2e6);
+    // 光标热力图
+    g_cfg.cursorRange = std::clamp(IniGetInt(f, L"cursorheat", L"range", 16), 1, 64);
+    g_cfg.cursorHardness = std::clamp(IniGetInt(f, L"cursorheat", L"hardness", 0), 0, 100);
+    g_cfg.cursorSpeed = IniGetInt(f, L"cursorheat", L"speed", 100);
+    if (g_cfg.cursorSpeed < 1) g_cfg.cursorSpeed = 1;
     g_cfg.winX = IniGetInt(f, L"window", L"x", INT_MIN);
     g_cfg.winScale = IniGetInt(f, L"window", L"scale", 100);
     if (g_cfg.winScale < 50) g_cfg.winScale = 50;
@@ -75,6 +80,9 @@ void SaveSettings() {
     IniSetColor(f, L"theme", L"bg", g_cfg.themeBg);
     IniSetColor(f, L"theme", L"border", g_cfg.themeBorder);
     IniSetColor(f, L"theme", L"text", g_cfg.themeText);
+    IniSetInt(f, L"cursorheat", L"range", g_cfg.cursorRange);
+    IniSetInt(f, L"cursorheat", L"hardness", g_cfg.cursorHardness);
+    IniSetInt(f, L"cursorheat", L"speed", g_cfg.cursorSpeed);
 }
 
 static COLORREF FromInt(int rgb) {

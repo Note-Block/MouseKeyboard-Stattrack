@@ -3,6 +3,7 @@
 #include "core/config.h"
 #include "input/devices.h"
 #include "store/store.h"
+#include "store/cursor.h"
 #include "core/util.h"
 
 #include <cwctype>
@@ -19,6 +20,7 @@ std::atomic<int>    g_cfgMode{0};
 std::atomic<int>    g_mapW{2560};
 std::atomic<int>    g_mapH{1440};
 std::atomic<bool>   g_paused{false};
+std::atomic<int>    g_capSpeedThresh{100};   // 光标移动速度阈值（cm/s ×100）
 
 // ---- 钩子/线程 ----
 HHOOK  g_hKb = nullptr;
@@ -74,6 +76,68 @@ void AddDistance(double meters) {
     store::LiveTotal().moveM.fetch_add(meters, std::memory_order_relaxed);
 }
 
+// ---------------- 光标热力图采样 ----------------
+// 无锁 SPSC 环形队列：钩子线程写入点，主线程取出并落到 grid
+struct CapPoint {
+    int  x, y;
+    int  kind;   // 0=点击 1=移动
+};
+constexpr size_t kCapRingMask = (1u << 16) - 1;   // 65536 个点
+CapPoint g_capRing[1u << 16];
+std::atomic<size_t> g_capHead{0};   // 生产者（钩子线程）
+std::atomic<size_t> g_capTail{0};   // 消费者（主线程）
+
+bool PushCap(int x, int y, int kind) {
+    size_t h = g_capHead.load(std::memory_order_relaxed);
+    size_t t = g_capTail.load(std::memory_order_acquire);
+    if (h - t >= (1u << 16)) return false;   // 满了丢弃
+    CapPoint& p = g_capRing[h & kCapRingMask];
+    p.x = x;
+    p.y = y;
+    p.kind = kind;
+    g_capHead.store(h + 1, std::memory_order_release);
+    return true;
+}
+
+size_t PopCap(CapPoint* out, size_t max) {
+    size_t t = g_capTail.load(std::memory_order_relaxed);
+    size_t h = g_capHead.load(std::memory_order_acquire);
+    size_t n = std::min(max, h - t);
+    for (size_t i = 0; i < n; ++i) out[i] = g_capRing[(t + i) & kCapRingMask];
+    g_capTail.store(t + n, std::memory_order_release);
+    return n;
+}
+
+// 钩子线程内部状态
+POINT    g_capLast = {0, 0};
+POINT    g_capEmit = {0, 0};
+bool     g_capHaveLast = false;
+bool     g_capHaveEmit = false;
+uint64_t g_capLastT = 0;
+uint64_t g_capEmitT = 0;
+double   g_capSpeed = -1.0;   // EMA 平滑后的速度（cm/s）
+
+// 「是否算点击」收敛到这一处：目前左/右/中；将来按进程把指定按键记作点击时只改这里
+bool IsClickButton(int which) { return which == 0 || which == 1 || which == 2; }
+
+// 位移换算成米：复用现有「鼠标像素÷DPI、数位板毫米」逻辑
+double MetersOf(double dx, double dy) {
+    int mode = g_cfgMode.load(std::memory_order_relaxed);
+    bool tablet = (mode == 2) || (mode == 0 && devices::AnyTabletActive(800));
+    if (tablet) {
+        int mw = g_mapW.load(std::memory_order_relaxed);
+        int mh = g_mapH.load(std::memory_order_relaxed);
+        if (mw <= 0) mw = 1920;
+        if (mh <= 0) mh = 1080;
+        double mmx = g_tabWmm.load(std::memory_order_relaxed) / (double)mw;
+        double mmy = g_tabHmm.load(std::memory_order_relaxed) / (double)mh;
+        return std::hypot(dx * mmx, dy * mmy) / 1000.0;
+    }
+    int dpi = g_dpi.load(std::memory_order_relaxed);
+    if (dpi < 10) dpi = 800;
+    return std::hypot(dx, dy) / (double)dpi * 0.0254;
+}
+
 // 低层钩子里的兜底：只有 Raw Input 长时间收不到移动事件时才用
 bool RawAlive() { return (NowMs() - devices::LastRawTick()) < 5000; }
 
@@ -120,32 +184,67 @@ LRESULT CALLBACK LLMouse(int nCode, WPARAM wParam, LPARAM lParam) {
                     double dx = (double)(p.x - g_lastPt.x);
                     double dy = (double)(p.y - g_lastPt.y);
                     if (dx != 0.0 || dy != 0.0) {
-                        int mode = g_cfgMode.load(std::memory_order_relaxed);
-                        bool tablet = (mode == 2) || (mode == 0 && devices::AnyTabletActive(800));
-                        double meters;
-                        if (tablet) {
-                            int mw = g_mapW.load(std::memory_order_relaxed);
-                            int mh = g_mapH.load(std::memory_order_relaxed);
-                            if (mw <= 0) mw = 1920;
-                            if (mh <= 0) mh = 1080;
-                            double mmx = g_tabWmm.load(std::memory_order_relaxed) / (double)mw;
-                            double mmy = g_tabHmm.load(std::memory_order_relaxed) / (double)mh;
-                            meters = std::hypot(dx * mmx, dy * mmy) / 1000.0;
-                        } else {
-                            int dpi = g_dpi.load(std::memory_order_relaxed);
-                            if (dpi < 10) dpi = 800;
-                            meters = std::hypot(dx, dy) / (double)dpi * 0.0254;
-                        }
+                        double meters = MetersOf(dx, dy);
                         if (meters < 50.0) AddDistance(meters);
                     }
                 }
                 g_lastPt = p;
                 g_haveLastPt = true;
+
+                // ---- 光标热力图移动采样 ----
+                {
+                    const uint64_t now = NowMs();
+                    if (g_capHaveLast) {
+                        double dx = (double)(p.x - g_capLast.x);
+                        double dy = (double)(p.y - g_capLast.y);
+                        double dt = (double)(now - g_capLastT) / 1000.0;
+                        if (dt > 0.0 && (dx != 0.0 || dy != 0.0)) {
+                            double cm = MetersOf(dx, dy) * 100.0;   // cm
+                            double inst = cm / dt;                  // cm/s
+                            if (g_capSpeed < 0.0) g_capSpeed = inst;
+                            else g_capSpeed += (inst - g_capSpeed) * 0.25;   // EMA 平滑
+                        }
+                    }
+                    double thresh = (double)g_capSpeedThresh.load(std::memory_order_relaxed) / 100.0;
+                    if (g_capSpeed >= thresh) {
+                        if (!g_capHaveEmit) {
+                            PushCap(p.x, p.y, 1);
+                            g_capEmit = p;
+                            g_capEmitT = now;
+                            g_capHaveEmit = true;
+                        } else {
+                            double ex = (double)(p.x - g_capEmit.x);
+                            double ey = (double)(p.y - g_capEmit.y);
+                            double len = std::hypot(ex, ey);
+                            int steps = (int)(len / 2.0);   // 2 物理像素步长
+                            if (steps > 0) {
+                                for (int i = 1; i <= steps; ++i) {
+                                    int qx = g_capEmit.x + (int)lround(ex * i / steps);
+                                    int qy = g_capEmit.y + (int)lround(ey * i / steps);
+                                    PushCap(qx, qy, 1);
+                                }
+                                g_capEmit = p;
+                                g_capEmitT = now;
+                            } else if (now - g_capEmitT >= 250 &&
+                                       (p.x != g_capEmit.x || p.y != g_capEmit.y)) {
+                                // 慢速但达标：250ms 兜底，保证约 4 次/秒
+                                PushCap(p.x, p.y, 1);
+                                g_capEmit = p;
+                                g_capEmitT = now;
+                            }
+                        }
+                    } else {
+                        g_capHaveEmit = false;   // 速度降下来后断开路径
+                    }
+                    g_capLast = p;
+                    g_capLastT = now;
+                    g_capHaveLast = true;
+                }
                 break;
             }
-            case WM_LBUTTONDOWN: BumpClick(0); break;
-            case WM_RBUTTONDOWN: BumpClick(1); break;
-            case WM_MBUTTONDOWN: BumpClick(2); break;
+            case WM_LBUTTONDOWN: BumpClick(0); if (IsClickButton(0)) PushCap(ms->pt.x, ms->pt.y, 0); break;
+            case WM_RBUTTONDOWN: BumpClick(1); if (IsClickButton(1)) PushCap(ms->pt.x, ms->pt.y, 0); break;
+            case WM_MBUTTONDOWN: BumpClick(2); if (IsClickButton(2)) PushCap(ms->pt.x, ms->pt.y, 0); break;
             case WM_XBUTTONDOWN: {
                 WORD btn = HIWORD(ms->mouseData);
                 if (btn == XBUTTON1) BumpClick(3);
@@ -297,7 +396,11 @@ void Configure() {
     g_mapH.store(mh, std::memory_order_relaxed);
     devices::SetMapSize(mw, mh);
     g_paused.store(g_cfg.paused != 0, std::memory_order_relaxed);
+    g_capSpeedThresh.store(std::max(1, g_cfg.cursorSpeed), std::memory_order_relaxed);
     g_haveLastPt = false;
+    g_capHaveLast = false;
+    g_capHaveEmit = false;
+    g_capSpeed = -1.0;
     LogLine(L"configure: dpi=%d tablet=%.0fx%.0fmm mode=%d map=%dx%d paused=%d", g_cfg.dpi,
             g_cfg.tabletWmm, g_cfg.tabletHmm, g_cfg.deviceMode, mw, mh, g_cfg.paused);
 }
@@ -333,6 +436,17 @@ void SetPaused(bool paused) {
 }
 
 bool Paused() { return g_paused.load(std::memory_order_relaxed); }
+
+void DrainCursorPoints() {
+    CapPoint buf[2048];
+    size_t n;
+    while ((n = PopCap(buf, 2048)) > 0) {
+        for (size_t i = 0; i < n; ++i) {
+            if (buf[i].kind == 0) cursorstore::AddClick(buf[i].x, buf[i].y);
+            else cursorstore::AddMove(buf[i].x, buf[i].y);
+        }
+    }
+}
 
 DeviceStatus Status() {
     DeviceStatus s;

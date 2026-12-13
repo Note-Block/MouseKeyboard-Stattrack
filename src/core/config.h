@@ -21,6 +21,10 @@ struct Settings {
     int    themeBg      = 0x13141c;   // 低光色（面板背景）
     int    themeBorder  = 0x6f7899;   // 边框色
 int    themeText    = 0xcdd2e6;   // 字体色
+    // 光标热力图
+    int    cursorRange = 16;      // 影响范围（px），1~64
+    int    cursorHardness = 0;    // 影响硬度 0~100（%）
+    int    cursorSpeed = 100;     // 移动速度阈值（cm/s ×100），默认 1.0 cm/s
 };
 
 extern Settings g_cfg;

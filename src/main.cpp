@@ -281,6 +281,7 @@ static LRESULT CALLBACK FrameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             if (wParam == 2) {
                 store::OnTimer();
                 cursorstore::OnTimer();
+                input::DrainCursorPoints();
                 static int tipTick = 0;
                 if (++tipTick >= 30) {
                     tipTick = 0;
