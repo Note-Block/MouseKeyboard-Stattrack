@@ -1,5 +1,6 @@
 #include "app/app.h"
 #include "ui/appicon.h"
+#include "ui/about.h"
 
 #include "app/autostart.h"
 #include "ui/calendar.h"
@@ -37,6 +38,7 @@ enum MenuId : UINT {
     ID_RESET_PAGE = 1006,
     ID_FIRSTRUN = 1007,
     ID_CENTER = 1008,
+    ID_ABOUT = 1009,
 };
 
 void UpdateTrayTip() {
@@ -101,6 +103,7 @@ void ShowTrayMenu() {
     AppendMenuW(m, MF_STRING, ID_RESET_PAGE, L"回到总计页");
     AppendMenuW(m, MF_STRING, ID_CENTER, L"窗口回到屏幕中央");
     AppendMenuW(m, MF_STRING, ID_SETTINGS, L"设置");
+    AppendMenuW(m, MF_STRING, ID_ABOUT, L"关于");
     AppendMenuW(m, MF_STRING, ID_FIRSTRUN, L"首次使用说明");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING | (input::Paused() ? MF_CHECKED : 0), ID_PAUSE, L"暂停记录");
@@ -245,6 +248,7 @@ static LRESULT CALLBACK FrameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 case ID_RESET_PAGE: ui::ResetFirstPage(); app::ShowMainWindow(); return 0;
                 case ID_CENTER: ui::CenterOnScreen(); app::ShowMainWindow(); return 0;
                 case ID_SETTINGS: app::OpenSettings(); return 0;
+    case ID_ABOUT: about_ui::Open(ui::Window() ? ui::Window() : g_main); return 0;
                 case ID_FIRSTRUN: app::ShowFirstRun(); return 0;
                 case ID_PAUSE: {
                     bool p = !input::Paused();
@@ -360,6 +364,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
     ui::RegisterClass(inst);
     calendar::RegisterClass(inst);
     settings_ui::RegisterClass(inst);
+    about_ui::RegisterClass(inst);
     devpicker::RegisterClass(inst);
     appearance::RegisterClass(inst);
     heatgrad::RegisterClass(inst);
@@ -392,6 +397,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
 
     if (!startHidden) ui::ShowWindow_(true);
     if (!g_cfg.firstRunDone && !startHidden) {
+        firstrun::SetOnClosed([] {
+            HWND ow = ui::Window() ? ui::Window() : app::MainWindow();
+            about_ui::Open(ow);
+        });
         firstrun::Show(ui::Window());
         g_cfg.firstRunDone = 1;
         SaveSettings();
