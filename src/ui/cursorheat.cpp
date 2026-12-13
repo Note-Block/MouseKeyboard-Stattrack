@@ -271,7 +271,7 @@ void Paint(HDC dst, const RECT& rc, const Params& p, double zoom, POINT offset) 
         double cx, cy, scale, wx, wy;
         COLORREF c;
         int dash, gap;
-    } dctx{dst, cx, cy, scale, wx, wy, theme::Border, 6, 4};
+    } dctx{dst, cx, cy, scale, wx, wy, theme::Border, 1, 1};
     auto drawMon = [](HMONITOR h, HDC, LPRECT, LPARAM lp) -> BOOL {
         auto* d = (DrawCtx*)lp;
         MONITORINFO mi = {sizeof(mi)};
