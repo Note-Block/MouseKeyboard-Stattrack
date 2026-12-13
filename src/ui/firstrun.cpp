@@ -12,6 +12,7 @@ namespace {
 
 HWND  g_hwnd = nullptr;
 HWND  g_owner = nullptr;
+void (*g_onClosed)() = nullptr;
 // 关闭模态窗口时把激活状态还给 owner：
 // 只 EnableWindow(owner, TRUE) 不会激活它，销毁后焦点会掉到别的进程（比如资源管理器）
 static void RestoreOwner() {
@@ -140,6 +141,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             DestroyFonts(g_fonts);
             if (g_owner) EnableWindow(g_owner, TRUE);
             g_hwnd = nullptr;
+            if (g_onClosed) {
+                auto cb = g_onClosed;
+                g_onClosed = nullptr;
+                cb();
+            }
             return 0;
         default:
             break;
@@ -184,5 +190,7 @@ void Show(HWND owner) {
 }
 
 bool IsOpen() { return g_hwnd != nullptr; }
+
+void SetOnClosed(void (*cb)()) { g_onClosed = cb; }
 
 } // namespace firstrun

@@ -23,6 +23,7 @@ struct Field {
     int          value = 0;
     int          minV = 0;
     int          maxV = 999999;
+    bool         decimal = false;   // 用小数（值存 ×100）显示/解析
 };
 
 HWND   g_hwnd = nullptr;
@@ -86,21 +87,24 @@ void Layout() {
     const int ctlW = S(176);   // 与按钮同宽
     const int rowH = S(26);    // 与按钮同高
 
-    int rowY[5] = {S(104), S(140), S(176), S(602), S(638)};
-    const wchar_t* labels[5] = {L"鼠标 DPI", L"数位板宽 毫米", L"数位板高 毫米",
-                                L"每天刷新时间 小时", L"历史保留天数 0为永久"};
-    int values[5] = {g_cfg.dpi, (int)lround(g_cfg.tabletWmm), (int)lround(g_cfg.tabletHmm),
-                     g_cfg.dayStartHour, g_cfg.retentionDays};
-    int mins[5] = {10, 10, 10, 0, 0};
-    int maxs[5] = {32000, 5000, 5000, 23, 36500};
+    int rowY[8] = {S(104), S(140), S(176), S(602), S(638), S(822), S(856), S(890)};
+    const wchar_t* labels[8] = {L"鼠标 DPI", L"数位板宽 毫米", L"数位板高 毫米",
+                                L"每天刷新时间 小时", L"历史保留天数 0为永久",
+                                L"影响点大小", L"影响点硬度", L"移动记录阈值"};
+    int values[8] = {g_cfg.dpi, (int)lround(g_cfg.tabletWmm), (int)lround(g_cfg.tabletHmm),
+                     g_cfg.dayStartHour, g_cfg.retentionDays,
+                     g_cfg.cursorRange, g_cfg.cursorHardness, g_cfg.cursorSpeed};
+    int mins[8] = {10, 10, 10, 0, 0, 1, 0, 1};
+    int maxs[8] = {32000, 5000, 5000, 23, 36500, 256, 100, 1000};
     g_fields.clear();
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 8; ++i) {
         Field f;
         f.rc = {ctlX, rowY[i], ctlX + ctlW, rowY[i] + rowH};
         f.label = labels[i];
         f.value = values[i];
         f.minV = mins[i];
         f.maxV = maxs[i];
+        f.decimal = (i == 7);   // 速度阈值用小数 cm/s
         g_fields.push_back(f);
     }
     // 所有控件按钮统一大小（176x26）并左对齐到 ctlX
@@ -114,7 +118,7 @@ void Layout() {
     g_btnOpenDir = {ctlX, S(668), ctlX + btnW, S(668) + btnH};
     g_btnRebuild = {ctlX, S(736), ctlX + btnW, S(736) + btnH};
     // 开机启动左右拉通，与上方分隔线同宽
-    g_btnAutostart = {pad, S(818), g_W - pad, S(818) + S(30)};
+    g_btnAutostart = {pad, S(968), g_W - pad, S(968) + S(30)};
     g_btnSave = {g_W - pad - S(212), g_H - pad - S(34), g_W - pad - S(112), g_H - pad};
     g_btnCancel = {g_W - pad - S(100), g_btnSave.top, g_W - pad, g_btnSave.bottom};
     (void)labelX;
@@ -122,16 +126,18 @@ void Layout() {
 
 void CreateEdits(HWND parent) {
     for (auto& f : g_fields) {
-        f.edit = CreateWindowExW(0, L"EDIT", L"",
-                                 WS_CHILD | WS_VISIBLE | WS_BORDER | ES_NUMBER | ES_AUTOHSCROLL,
-                                 f.rc.left, f.rc.top, f.rc.right - f.rc.left,
-                                 f.rc.bottom - f.rc.top, parent, nullptr,
+        DWORD style = WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL;
+        if (!f.decimal) style |= ES_NUMBER;
+        f.edit = CreateWindowExW(0, L"EDIT", L"", style, f.rc.left, f.rc.top,
+                                 f.rc.right - f.rc.left, f.rc.bottom - f.rc.top, parent, nullptr,
                                  GetModuleHandleW(nullptr), nullptr);
         if (f.edit) {
-        SendMessageW(f.edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN,
-                     MAKELONG(S(7), S(7)));
+            SendMessageW(f.edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(S(7), S(7)));
             SendMessageW(f.edit, WM_SETFONT, (WPARAM)g_fonts.body, TRUE);
-            SetWindowTextW(f.edit, std::to_wstring(f.value).c_str());
+            wchar_t buf[32];
+            if (f.decimal) swprintf_s(buf, L"%.1f", f.value / 100.0);
+            else swprintf_s(buf, L"%d", f.value);
+            SetWindowTextW(f.edit, buf);
         }
     }
 }
@@ -140,8 +146,15 @@ int ReadField(int i) {
     if (i < 0 || i >= (int)g_fields.size() || !g_fields[i].edit) return 0;
     wchar_t buf[32] = {};
     GetWindowTextW(g_fields[i].edit, buf, 32);
-    int v = (int)wcstol(buf, nullptr, 10);
-    if (buf[0] == 0) v = g_fields[i].value;
+    int v;
+    if (g_fields[i].decimal) {
+        double d = wcstod(buf, nullptr);
+        if (buf[0] == 0) d = g_fields[i].value / 100.0;
+        v = (int)lround(d * 100.0);
+    } else {
+        v = (int)wcstol(buf, nullptr, 10);
+        if (buf[0] == 0) v = g_fields[i].value;
+    }
     return std::clamp(v, g_fields[i].minV, g_fields[i].maxV);
 }
 
@@ -184,7 +197,7 @@ void PaintAll(HDC dc) {
     DrawSmall(dc, S(26), S(48), L"MouseKeyboard-Stattrack v" APP_VERSION, theme::TextFaint);
 
     // ---- 设备与距离换算 ----
-    Section(dc, S(80), L"设备与距离换算");
+    Section(dc, S(80), L"记录设置");
     for (int i = 0; i < 3; ++i) DrawLabel(dc, S(26), g_fields[i].rc.top + S(2), g_fields[i].label);
     DrawHint(dc, S(26) + S(196) + S(186), S(104) + S(3), L"像素 ÷ DPI × 0.0254 = 米");
     DrawHint(dc, S(26) + S(196) + S(186), S(176) + S(3), L"数位板有效区域");
@@ -267,8 +280,18 @@ void PaintAll(HDC dc) {
     DrawButton(dc, g_btnRebuild, L"按日文件重算总计", false, g_hover == 4);
     DrawSmall(dc, S(26), S(762), L"仅在总计异常时使用，会覆盖 total.dat", theme::TextFaint);
 
+    // ---- 光标热力图 ----
+    Section(dc, S(790), L"光标热力图");
+    {
+        const int rightX = S(26) + S(196) + S(186);
+        for (int i = 5; i < 8; ++i) DrawLabel(dc, S(26), g_fields[i].rc.top + S(2), g_fields[i].label);
+        DrawHint(dc, rightX, g_fields[5].rc.top + S(3), L"光点半径");
+        DrawHint(dc, rightX, g_fields[6].rc.top + S(3), L"光点柔和度");
+        DrawHint(dc, rightX, g_fields[7].rc.top + S(3), L"单位: cm/s");
+    }
+
     // ---- 启动与运行 ----
-    Section(dc, S(790), L"启动与运行");
+    Section(dc, S(940), L"启动与运行");
     {
         // 开机启动是“状态开关”而不是重要动作：底色保持主题色，用高光色描边/文字表示已开启
         const bool on = app::AutostartEnabled();
@@ -278,15 +301,15 @@ void PaintAll(HDC dc) {
         DrawTextC(dc, on ? L"开机启动：已开启" : L"开机启动：未开启", r, g_fonts.body,
                   on ? theme::Hot : theme::Text);
     }
-    DrawSmall(dc, S(26), S(860), L"以任务计划 " APP_TASK_NAME L" 在登录时以最高权限启动，不会弹出 UAC");
+    DrawSmall(dc, S(26), S(1010), L"以任务计划 " APP_TASK_NAME L" 在登录时以最高权限启动，不会弹出 UAC");
 
     // ---- 状态 ----
     auto st = input::Status();
     std::wstring hooks = st.hooksOK ? L"钩子正常" : L"钩子异常，需重启程序";
     std::wstring raw = st.rawActive ? (L"Raw Input 正常：" + devices::LastActiveName())
                                      : L"Raw Input 暂无数据 请晃晃设备";
-    DrawSmall(dc, S(26), S(886), L"状态 · " + hooks + L" · " + raw, theme::TextDim);
-    DrawSmall(dc, S(26), S(906), L"鼠标 " + std::to_wstring(devices::CountMouse()) + L" 个 数位板 " +
+    DrawSmall(dc, S(26), S(1036), L"状态 · " + hooks + L" · " + raw, theme::TextDim);
+    DrawSmall(dc, S(26), S(1056), L"鼠标 " + std::to_wstring(devices::CountMouse()) + L" 个 数位板 " +
               std::to_wstring(devices::CountTablet()) + L" 个", theme::TextFaint);
 
     DrawButton(dc, g_btnSave, L"保存", true, g_hover == 6);
@@ -314,6 +337,9 @@ void ApplyAndClose() {
     g_cfg.tabletHmm = (double)ReadField(2);
     g_cfg.dayStartHour = ReadField(3);
     g_cfg.retentionDays = ReadField(4);
+    g_cfg.cursorRange = ReadField(5);
+    g_cfg.cursorHardness = ReadField(6);
+    g_cfg.cursorSpeed = ReadField(7);
     g_cfg.deviceMode = g_deviceMode;
     g_cfg.tabletMap = g_mapOptions.empty() ? 0 : g_mapOptions[g_mapSel].second;
     SaveSettings();
@@ -337,7 +363,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             g_dpi = DpiOf(hwnd);
             g_s = g_dpi / 96.0;
             g_W = S(600);
-            g_H = S(990);
+            g_H = S(1120);
             RECT rc = {0, 0, g_W, g_H};
             AdjustWindowRectExForDpi(&rc, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, 0, g_dpi);
             SetWindowPos(hwnd, HWND_TOP, 0, 0, rc.right - rc.left, rc.bottom - rc.top,

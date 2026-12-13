@@ -26,6 +26,21 @@ std::wstring GetSettingsPath() { return GetExeDir() + L"\\settings.ini"; }
 
 void EnsureDirectory(const std::wstring& dir) { CreateDirectoryW(dir.c_str(), nullptr); }
 
+// 逐级创建目录（CreateDirectory 只建一级，这里按分隔符逐段建）
+void EnsureDirectoryDeep(const std::wstring& dir) {
+    std::wstring cur;
+    cur.reserve(dir.size());
+    for (size_t i = 0; i < dir.size(); ++i) {
+        wchar_t ch = dir[i];
+        cur.push_back(ch);
+        if ((ch == L'\\' || ch == L'/') && cur.size() > 3) {
+            if (cur[cur.size() - 2] != L':')
+                CreateDirectoryW(cur.substr(0, cur.size() - 1).c_str(), nullptr);
+        }
+    }
+    if (!cur.empty()) CreateDirectoryW(cur.c_str(), nullptr);
+}
+
 static void LogCreateParent() {
     EnsureDirectory(GetDataDir());
 }

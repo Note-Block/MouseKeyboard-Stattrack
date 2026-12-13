@@ -96,6 +96,8 @@
   <ItemGroup>
     <ClCompile Include="src\app\autostart.cpp" />
     <ClCompile Include="src\ui\calendar.cpp" />
+    <ClCompile Include="src\ui\about.cpp" />
+    <ClCompile Include="src\ui\cursorheat.cpp" />
     <ClCompile Include="src\ui\appicon.cpp" />
     <ClCompile Include="src\ui\appearance.cpp" />
 <ClCompile Include="src\ui\heatgrad.cpp" />
@@ -108,6 +110,7 @@
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\ui\settings.cpp" />
     <ClCompile Include="src\store\store.cpp" />
+    <ClCompile Include="src\store\cursor.cpp" />
     <ClCompile Include="src\ui\theme.cpp" />
     <ClCompile Include="src\ui\ui.cpp" />
     <ClCompile Include="src\core\util.cpp" />

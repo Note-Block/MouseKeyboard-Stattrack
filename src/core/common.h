@@ -37,13 +37,14 @@
 // 应用标识
 #define APP_NAME        L"MouseKeyboard-Stattrack"
 #define APP_NAME_SHORT  L"MKStattrack"
-#define APP_VERSION     L"1.2.2"
+#define APP_VERSION     L"1.3.0"
 
 
-#define APP_TITLE       APP_NAME L" v" APP_VERSION L": Powered By:盒盒Note_Block"
+#define APP_TITLE       APP_NAME L" v" APP_VERSION
 #define APP_CLASS_MAIN  L"MKStat_MainWnd"
 #define APP_CLASS_CAL    L"MKStat_Calendar"
 #define APP_CLASS_SET    L"MKStat_Settings"
+#define APP_CLASS_ABOUT  L"MKStat_About"
 #define APP_MUTEX       L"Local\\MouseKeyboard-Stattrack_Mutex"
 #define APP_TASK_NAME   L"MouseKeyboard-Stattrack"
 

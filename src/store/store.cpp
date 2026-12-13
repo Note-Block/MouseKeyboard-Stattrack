@@ -59,25 +59,9 @@ std::wstring YearMonthDir(int y, int m) {
     return buf;
 }
 
-// 逐级创建目录（CreateDirectory 只建一级，这里按分隔符逐段建）
-void EnsureDirDeep(const std::wstring& dir) {
-    std::wstring cur;
-    cur.reserve(dir.size());
-    for (size_t i = 0; i < dir.size(); ++i) {
-        wchar_t ch = dir[i];
-        cur.push_back(ch);
-        if ((ch == L'\\' || ch == L'/') && cur.size() > 3) {
-            // 跳过 "D:\" 这种只有盘符的情况
-            if (cur[cur.size() - 2] != L':')
-                CreateDirectoryW(cur.substr(0, cur.size() - 1).c_str(), nullptr);
-        }
-    }
-    if (!cur.empty()) CreateDirectoryW(cur.c_str(), nullptr);
-}
-
 void EnsureParentOf(const std::wstring& path) {
     size_t p = path.find_last_of(L'\\');
-    if (p != std::wstring::npos && p > 0) EnsureDirDeep(path.substr(0, p));
+    if (p != std::wstring::npos && p > 0) EnsureDirectoryDeep(path.substr(0, p));
 }
 
 std::wstring FilePathFor(uint32_t dayKey) {
@@ -302,7 +286,7 @@ static void ScanIndex() {
 // ---------------- 旧数据自动归类 ----------------
 
 static int CopyDirRecursive(const std::wstring& src, const std::wstring& dst) {
-    EnsureDirDeep(dst);
+    EnsureDirectoryDeep(dst);
     int n = 0;
     WIN32_FIND_DATAW fd = {};
     HANDLE h = FindFirstFileW((src + L"\\*").c_str(), &fd);
@@ -354,7 +338,7 @@ static void MigrateLegacyLayout() {
         LogLine(L"migrate: backup %d file(s) -> %ls", copied, bak);
     }
 
-    EnsureDirDeep(ButtonDir());
+    EnsureDirectoryDeep(ButtonDir());
     int moved = 0, conflicts = 0;
     auto moveTo = [&](const std::wstring& src, const std::wstring& dst) {
         EnsureParentOf(dst);
@@ -364,7 +348,7 @@ static void MigrateLegacyLayout() {
         }
         // 目标已存在：旧文件挪到 _conflict 保留，避免重复处理也不丢数据
         std::wstring cdir = ButtonDir() + L"\\_conflict";
-        EnsureDirDeep(cdir);
+        EnsureDirectoryDeep(cdir);
         std::wstring base = src.substr(src.find_last_of(L'\\') + 1);
         std::wstring cand = cdir + L"\\" + base;
         for (int i = 1; FileExists(cand); ++i) {
@@ -394,7 +378,7 @@ static void SumInto(Counts& total, const Counts& c) {
 
 bool Init() {
     EnsureDirectory(GetDataDir());
-    EnsureDirDeep(ButtonDir());
+    EnsureDirectoryDeep(ButtonDir());
     MigrateLegacyLayout();   // 旧版扁平文件自动归入「按钮」的年/月子目录
     g_inited = true;
     ScanIndex();
