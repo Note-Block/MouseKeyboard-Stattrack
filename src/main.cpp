@@ -1,19 +1,22 @@
-#include "app.h"
+#include "app/app.h"
+#include "ui/appicon.h"
+#include "ui/about.h"
 
-#include "autostart.h"
-#include "calendar.h"
-#include "appearance.h"
-#include "config.h"
-#include "devices.h"
-#include "devpicker.h"
-#include "firstrun.h"
-#include "heatgrad.h"
-#include "input.h"
-#include "settings.h"
-#include "store.h"
-#include "theme.h"
-#include "ui.h"
-#include "util.h"
+#include "app/autostart.h"
+#include "ui/calendar.h"
+#include "ui/appearance.h"
+#include "core/config.h"
+#include "input/devices.h"
+#include "ui/devpicker.h"
+#include "ui/firstrun.h"
+#include "ui/heatgrad.h"
+#include "input/input.h"
+#include "ui/settings.h"
+#include "store/store.h"
+#include "store/cursor.h"
+#include "ui/theme.h"
+#include "ui/ui.h"
+#include "core/util.h"
 
 
 namespace {
@@ -35,6 +38,7 @@ enum MenuId : UINT {
     ID_RESET_PAGE = 1006,
     ID_FIRSTRUN = 1007,
     ID_CENTER = 1008,
+    ID_ABOUT = 1009,
 };
 
 void UpdateTrayTip() {
@@ -50,6 +54,18 @@ void UpdateTrayTip() {
                        FmtDist(c.moveM, 2) + L" m";
     if (input::Paused()) tip = APP_NAME L"\n已暂停记录";
     wcsncpy_s(nid.szTip, tip.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
+// 只更新托盘图标的快捷函数
+void TrayRefreshIcon() {
+    if (!g_trayAdded || !g_main) return;
+    NOTIFYICONDATAW nid = {};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = g_main;
+    nid.uID = 1;
+    nid.uFlags = NIF_ICON;
+    nid.hIcon = g_iconSmall ? g_iconSmall : g_iconBig;
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
@@ -87,6 +103,7 @@ void ShowTrayMenu() {
     AppendMenuW(m, MF_STRING, ID_RESET_PAGE, L"回到总计页");
     AppendMenuW(m, MF_STRING, ID_CENTER, L"窗口回到屏幕中央");
     AppendMenuW(m, MF_STRING, ID_SETTINGS, L"设置");
+    AppendMenuW(m, MF_STRING, ID_ABOUT, L"关于");
     AppendMenuW(m, MF_STRING, ID_FIRSTRUN, L"首次使用说明");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING | (input::Paused() ? MF_CHECKED : 0), ID_PAUSE, L"暂停记录");
@@ -170,6 +187,29 @@ void ShowFirstRun() {
     firstrun::Show(ui::Window() ? ui::Window() : g_main);
 }
 
+void RefreshIcons() {
+    appicon::Build();
+    HICON big = appicon::Big();
+    HICON small = appicon::Small();
+    if (!big || !small) {
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        if (!big) big = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE);
+        if (!small) small = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 16, 16, 0);
+    }
+    g_iconBig = big;
+    g_iconSmall = small;
+    if (HWND w = ui::Window()) {
+        SendMessageW(w, WM_SETICON, ICON_BIG, (LPARAM)big);
+        SendMessageW(w, WM_SETICON, ICON_SMALL, (LPARAM)small);
+    }
+    if (g_main) {
+        SendMessageW(g_main, WM_SETICON, ICON_BIG, (LPARAM)big);
+        SendMessageW(g_main, WM_SETICON, ICON_SMALL, (LPARAM)small);
+    }
+    TrayRefreshIcon();
+    ui::RefreshFrameTheme();   // 标题栏/边框颜色也要立刻跟上
+}
+
 void ApplySettings() {
     ApplyRuntimeSettings();
     ui::Relayout();
@@ -208,6 +248,7 @@ static LRESULT CALLBACK FrameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 case ID_RESET_PAGE: ui::ResetFirstPage(); app::ShowMainWindow(); return 0;
                 case ID_CENTER: ui::CenterOnScreen(); app::ShowMainWindow(); return 0;
                 case ID_SETTINGS: app::OpenSettings(); return 0;
+    case ID_ABOUT: about_ui::Open(ui::Window() ? ui::Window() : g_main); return 0;
                 case ID_FIRSTRUN: app::ShowFirstRun(); return 0;
                 case ID_PAUSE: {
                     bool p = !input::Paused();
@@ -243,6 +284,8 @@ static LRESULT CALLBACK FrameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         case WM_TIMER:
             if (wParam == 2) {
                 store::OnTimer();
+                cursorstore::OnTimer();
+                input::DrainCursorPoints();
                 static int tipTick = 0;
                 if (++tipTick >= 30) {
                     tipTick = 0;
@@ -264,14 +307,19 @@ static LRESULT CALLBACK FrameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             return 0;
         }
         case WM_ENDSESSION:
-            if (wParam) store::SaveAll();
+            if (wParam) {
+                store::SaveAll();
+                cursorstore::SaveAll();
+            }
             return 0;
         case WM_DESTROY:
             KillTimer(hwnd, 2);
             TrayRemove();
             store::SaveAll();
+            cursorstore::SaveAll();
             input::Uninstall();
             store::Shutdown();
+            cursorstore::Shutdown();
             PostQuitMessage(0);
             return 0;
         default:
@@ -306,18 +354,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
     theme::LoadHeatGradient();
     devices::Init();
     store::Init();
+    cursorstore::Init();
 
     // 高优先级
     SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
 
     input::Configure();
 
-    g_iconBig = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE);
-    g_iconSmall = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 16, 16, 0);
-
     ui::RegisterClass(inst);
     calendar::RegisterClass(inst);
     settings_ui::RegisterClass(inst);
+    about_ui::RegisterClass(inst);
     devpicker::RegisterClass(inst);
     appearance::RegisterClass(inst);
     heatgrad::RegisterClass(inst);
@@ -334,6 +381,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
 
     if (!input::Install()) LogLine(L"输入钩子安装失败");
 
+    app::RefreshIcons();   // 按当前配色生成图标（托盘/任务栏跟随主题）
+
     g_autostart = autostart::Query();
     if (!g_autostart && g_cfg.autoInstallTask) {
         // 首次运行时自动注册登录时以最高权限启动的任务计划
@@ -348,6 +397,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
 
     if (!startHidden) ui::ShowWindow_(true);
     if (!g_cfg.firstRunDone && !startHidden) {
+        firstrun::SetOnClosed([] {
+            HWND ow = ui::Window() ? ui::Window() : app::MainWindow();
+            about_ui::Open(ow);
+        });
         firstrun::Show(ui::Window());
         g_cfg.firstRunDone = 1;
         SaveSettings();
@@ -360,6 +413,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
     }
 
     store::SaveAll();
+    appicon::Destroy();
     if (g_mutex) CloseHandle(g_mutex);
     return 0;
 }
