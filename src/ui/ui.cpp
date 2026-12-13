@@ -2,6 +2,7 @@
 
 #include "app/app.h"
 #include "ui/calendar.h"
+#include "ui/cursorheat.h"
 #include "core/config.h"
 #include "input/input.h"
 #include "ui/layout.h"
@@ -30,6 +31,8 @@ struct Geom {
     RECT grid[2][5] = {};
     RECT btnSettings = {}, btnTotal = {};
     RECT kb = {};
+    RECT heatPanel = {};   // 右侧 16:9 光标热力面板
+    RECT btnHeat = {};     // 第一排键右侧的切换按钮
     std::vector<RECT> keys;
 };
 
@@ -38,7 +41,13 @@ Fonts  g_fonts;
 Geom   g_geom;
 int    g_page = 0;      // 0=总计, 1=今天, 2=昨天 ...
 uint32_t g_viewDay = 0; // 0=总计
-int    g_hover = 0;     // 1=设置 2=总计 3=日期
+int    g_hover = 0;     // 1=设置 2=总计 3=日期 4=热力切换按钮
+bool   g_heatMove = false;   // false=点击 true=移动
+double g_heatZoom = 1.0;
+POINT  g_heatOffset = {0, 0};
+bool   g_heatDrag = false;
+POINT  g_heatDragStart = {0, 0};
+POINT  g_heatOffsetStart = {0, 0};
 
 // 翻页：长按加速 + 连点分级
 struct NavState {
@@ -97,7 +106,13 @@ int GeomWidthAt(double s) {
     int pad = (int)lround(kBasePad * s);
     int key = std::max(8, (int)lround(kBaseKey * s));
     int gap = std::max(2, (int)lround(key * 0.13));
-    return 2 * pad + kbl::Cols * key + (kbl::Cols - 1) * gap;
+    int kbW = kbl::Cols * key + (kbl::Cols - 1) * gap;
+    // 右侧 16:9 面板：高度 = 顶部信息栏 + 键盘
+    int heatH = (int)lround(kBasePanelH * s) + (int)lround(kBaseGap * s) +
+                kbl::Rows * key + (kbl::Rows - 1) * gap;
+    int heatW = (int)lround(heatH * 16.0 / 9.0);
+    int gapH = std::max(2, (int)lround(kBaseGap * s));
+    return 2 * pad + kbW + gapH + heatW;
 }
 
 int GeomHeightAt(double s) {
@@ -174,6 +189,24 @@ void ComputeGeom(HWND hwnd) {
     int kbTop = g.panel.bottom + g.gapPanel;
     g.kb = {g.pad, kbTop, g.pad + kbl::Cols * g.key + (kbl::Cols - 1) * g.gap,
             kbTop + kbl::Rows * g.key + (kbl::Rows - 1) * g.gap};
+
+    // 右侧热力面板
+    {
+        int heatGap = g.gapPanel;
+        int heatH = g.kb.bottom - g.panel.top;
+        int heatW = (int)lround(heatH * 16.0 / 9.0);
+        g.heatPanel = {g.kb.right + heatGap, g.panel.top, g.kb.right + heatGap + heatW, g.kb.bottom};
+    }
+    // 切换按钮：第一排键右侧空白区
+    {
+        int bh = g.btnTotal.bottom - g.btnTotal.top;
+        int bw = g.btnTotal.right - g.btnSettings.left;   // 设置+空隙+总计
+        int blankL = g.kb.left + (int)lround(18.5 * (g.key + g.gap));
+        int blankR = g.kb.right;
+        int x = blankL + ((blankR - blankL) - bw) / 2;
+        int y = g.kb.top + (g.key - bh) / 2;
+        g.btnHeat = {x, y, x + bw, y + bh};
+    }
 
     g.keys.clear();
     g.keys.reserve(kbl::Keys().size());
@@ -386,10 +419,36 @@ void DrawKeyboard(HDC dc) {
     }
 }
 
+void DrawHeatToggle(HDC dc) {
+    const Geom& g = g_geom;
+    bool hover = (g_hover == 4);
+    FillRectC(dc, g.btnHeat, hover ? theme::Mix(theme::Bg, theme::Primary, 0.85)
+                                   : theme::Mix(theme::Bg, theme::Primary, 0.45));
+    FrameRectC(dc, g.btnHeat, hover ? theme::Text : theme::Border, 1);
+    const std::wstring label = g_heatMove ? L"光标热力图:移动" : L"光标热力图:点击";
+    DrawTextC(dc, label, g.btnHeat, g_fonts.label, hover ? theme::Text : theme::TextDim,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+}
+
+void PaintHeatPanel(HDC dc) {
+    const Geom& g = g_geom;
+    RECT inner = g.heatPanel;
+    InflateRect(&inner, -1, -1);
+    cursorheat::Params cp;
+    cp.dayKey = g_viewDay;
+    cp.move = g_heatMove;
+    cp.range = g_cfg.cursorRange;
+    cp.hardness = g_cfg.cursorHardness;
+    cursorheat::Paint(dc, inner, cp, g_heatZoom, g_heatOffset);
+    FrameRectC(dc, g.heatPanel, theme::Border, 1);
+    DrawHeatToggle(dc);
+}
+
 void PaintAll(HDC dc) {
     FillRectC(dc, {0, 0, g_geom.W, g_geom.H}, theme::Bg);
     PaintPanel(dc);
     DrawKeyboard(dc);
+    PaintHeatPanel(dc);
 }
 
 void UpdateViewDay() {
@@ -476,6 +535,7 @@ int HitTest(POINT pt) {
     if (PtInRect(&g_geom.btnSettings, pt)) return 1;
     if (PtInRect(&g_geom.btnTotal, pt)) return 2;
     if (PtInRect(&g_geom.date, pt)) return 3;
+    if (PtInRect(&g_geom.btnHeat, pt)) return 4;
     return 0;
 }
 
@@ -542,22 +602,53 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             g_nav.lastPress = 0;
             return 0;
         case WM_MOUSEWHEEL: {
+            POINT sp = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ScreenToClient(hwnd, &sp);
+            if (PtInRect(&g_geom.heatPanel, sp)) {
+                double f = (GET_WHEEL_DELTA_WPARAM(wParam) > 0) ? 1.15 : 1.0 / 1.15;
+                g_heatZoom = std::clamp(g_heatZoom * f, 0.25, 8.0);
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
             int delta = GET_WHEEL_DELTA_WPARAM(wParam);
             StepPages(delta > 0 ? -1 : 1);
             return 0;
         }
         case WM_MOUSEMOVE: {
             POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            if (g_heatDrag) {
+                g_heatOffset.x = g_heatOffsetStart.x + (pt.x - g_heatDragStart.x);
+                g_heatOffset.y = g_heatOffsetStart.y + (pt.y - g_heatDragStart.y);
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
             int h = HitTest(pt);
+            bool overPanel = PtInRect(&g_geom.heatPanel, pt) != FALSE;
             if (h != g_hover) {
                 g_hover = h;
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
-            SetCursor(LoadCursorW(nullptr, h ? IDC_HAND : IDC_ARROW));
+            SetCursor(LoadCursorW(nullptr, (h || overPanel) ? IDC_HAND : IDC_ARROW));
+            return 0;
+        }
+        case WM_LBUTTONDOWN: {
+            POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            if (PtInRect(&g_geom.heatPanel, pt) && !PtInRect(&g_geom.btnHeat, pt)) {
+                g_heatDrag = true;
+                g_heatDragStart = pt;
+                g_heatOffsetStart = g_heatOffset;
+                SetCapture(hwnd);
+                return 0;
+            }
             return 0;
         }
         case WM_LBUTTONUP: {
             POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            if (g_heatDrag) {
+                g_heatDrag = false;
+                ReleaseCapture();
+                return 0;
+            }
             switch (HitTest(pt)) {
                 case 1: app::OpenSettings(); return 0;
                 case 2:
@@ -565,6 +656,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     return 0;
                 case 3:
                     calendar::Open(hwnd, g_viewDay == 0 ? store::TodayKey() : g_viewDay);
+                    return 0;
+                case 4:
+                    g_heatMove = !g_heatMove;
+                    InvalidateRect(hwnd, nullptr, FALSE);
                     return 0;
                 default: break;
             }

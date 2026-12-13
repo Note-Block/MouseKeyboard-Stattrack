@@ -57,7 +57,7 @@ void LoadSettings() {
     g_cfg.cursorSpeed = IniGetInt(f, L"cursorheat", L"speed", 100);
     if (g_cfg.cursorSpeed < 1) g_cfg.cursorSpeed = 1;
     g_cfg.winX = IniGetInt(f, L"window", L"x", INT_MIN);
-    g_cfg.winScale = IniGetInt(f, L"window", L"scale", 100);
+    g_cfg.winScale = IniGetInt(f, L"window", L"scale", 80);
     if (g_cfg.winScale < 50) g_cfg.winScale = 50;
     if (g_cfg.winScale > 200) g_cfg.winScale = 200;
     g_cfg.winY = IniGetInt(f, L"window", L"y", INT_MIN);

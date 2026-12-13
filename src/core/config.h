@@ -13,7 +13,7 @@ struct Settings {
     int    paused = 0;         // 暂停记录
     int    firstRunDone = 0;   // 首次运行提示是否已看过
     int    winX = INT_MIN, winY = INT_MIN; // 主窗口位置
-    int    winScale = 100;                 // 主窗口缩放百分比（50~200）
+    int    winScale = 80;                  // 主窗口缩放百分比（50~200），默认 80% 给右侧面板留空间
     int    autoInstallTask = 1;            // 启动时自动注册开机启动任务（仅当任务不存在）
     // 外观配色（0xRRGGBB 形式存盘，见 theme::Palette）
     int    themePrimary = 0x1a1b26;   // 主题色（窗口背景）
