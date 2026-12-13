@@ -940,6 +940,8 @@ void ShowWindow_(bool show) {
         // 需求：每次打开都回到第一页（总计）
         g_page = 0;
         UpdateViewDay();
+        g_heatZoom = 1.0;
+        g_heatOffset = {0, 0};
         if (IsIconic(g_hwnd))
             ShowWindow(g_hwnd, SW_RESTORE);
         else

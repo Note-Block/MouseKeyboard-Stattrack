@@ -115,7 +115,9 @@ bool     g_capHaveLast = false;
 bool     g_capHaveEmit = false;
 uint64_t g_capLastT = 0;
 uint64_t g_capEmitT = 0;
-double   g_capSpeed = -1.0;   // EMA 平滑后的速度（cm/s）
+double   g_capSpeed = 0.0;     // 200ms 窗口估速（cm/s）
+uint64_t g_capWinStart = 0;    // 速度窗口起点
+double   g_capWinCm = 0.0;     // 窗口内累计距离（cm）
 
 // 「是否算点击」收敛到这一处：目前左/右/中；将来按进程把指定按键记作点击时只改这里
 bool IsClickButton(int which) { return which == 0 || which == 1 || which == 2; }
@@ -197,16 +199,23 @@ LRESULT CALLBACK LLMouse(int nCode, WPARAM wParam, LPARAM lParam) {
                     if (g_capHaveLast) {
                         double dx = (double)(p.x - g_capLast.x);
                         double dy = (double)(p.y - g_capLast.y);
-                        double dt = (double)(now - g_capLastT) / 1000.0;
-                        if (dt > 0.0 && (dx != 0.0 || dy != 0.0)) {
+                        if (dx != 0.0 || dy != 0.0) {
                             double cm = MetersOf(dx, dy) * 100.0;   // cm
-                            double inst = cm / dt;                  // cm/s
-                            if (g_capSpeed < 0.0) g_capSpeed = inst;
-                            else g_capSpeed += (inst - g_capSpeed) * 0.25;   // EMA 平滑
+                            // 200ms 滑动窗口估速（比 EMA 更贴近直觉）
+                            if (g_capWinStart == 0 || now - g_capWinStart >= 200) {
+                                g_capWinStart = now;
+                                g_capWinCm = cm;
+                            } else {
+                                g_capWinCm += cm;
+                            }
                         }
                     }
+                    if (g_capWinStart != 0) {
+                        double winSec = (double)(now - g_capWinStart) / 1000.0;
+                        g_capSpeed = winSec > 0.0 ? g_capWinCm / winSec : 0.0;
+                    }
                     double thresh = (double)g_capSpeedThresh.load(std::memory_order_relaxed) / 100.0;
-                    if (g_capSpeed >= thresh) {
+                    if (g_capWinStart != 0 && g_capSpeed >= thresh) {
                         if (!g_capHaveEmit) {
                             PushCap(p.x, p.y, 1);
                             g_capEmit = p;
@@ -400,7 +409,9 @@ void Configure() {
     g_haveLastPt = false;
     g_capHaveLast = false;
     g_capHaveEmit = false;
-    g_capSpeed = -1.0;
+    g_capSpeed = 0.0;
+    g_capWinStart = 0;
+    g_capWinCm = 0.0;
     LogLine(L"configure: dpi=%d tablet=%.0fx%.0fmm mode=%d map=%dx%d paused=%d", g_cfg.dpi,
             g_cfg.tabletWmm, g_cfg.tabletHmm, g_cfg.deviceMode, mw, mh, g_cfg.paused);
 }

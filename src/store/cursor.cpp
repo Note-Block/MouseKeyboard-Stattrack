@@ -304,25 +304,6 @@ void AddPoint(Space& s, int sx, int sy, bool isMove) {
     ++g_stamp;
 }
 
-void MergeInto(Space& dst, const Space& src) {
-    if (dst.empty() || src.empty()) return;
-    int dx = FloorDiv(src.originX - dst.originX, kCellPx);
-    int dy = FloorDiv(src.originY - dst.originY, kCellPx);
-    ExpandTo(dst, dx, dy, dx + src.w - 1, dy + src.h - 1);
-    dx = FloorDiv(src.originX - dst.originX, kCellPx);
-    dy = FloorDiv(src.originY - dst.originY, kCellPx);
-    for (int y = 0; y < src.h; ++y) {
-        const uint32_t* sc = &src.click[(size_t)y * src.w];
-        const uint32_t* sm = &src.move[(size_t)y * src.w];
-        uint32_t* dc = &dst.click[(size_t)(y + dy) * dst.w + dx];
-        uint32_t* dm = &dst.move[(size_t)(y + dy) * dst.w + dx];
-        for (int x = 0; x < src.w; ++x) {
-            dc[x] += sc[x];
-            dm[x] += sm[x];
-        }
-    }
-}
-
 uint64_t SumOf(const Space& s, bool isMove) {
     const auto& v = isMove ? s.move : s.click;
     uint64_t sum = 0;
@@ -345,7 +326,6 @@ void FillView(const Space& s, GridView& out) {
 
 void Rollover(uint32_t next) {
     LogLine(L"cursor rollover %u -> %u", g_todayKey, next);
-    MergeInto(g_total, g_today);
     WriteSpace(DayPath(g_todayKey), g_todayKey, g_today);
     g_today = MakeInitialSpace();
     g_todayKey = next;
@@ -364,6 +344,13 @@ bool Init() {
     CoverRect(g_today, uni);
     if (!ReadSpace(DayPath(0), g_total)) g_total = MakeInitialSpace();
     CoverRect(g_total, uni);
+
+    // 兜底：旧版本总计未实时累计，可能为空；若今日有数据则用今日补上
+    if (SumOf(g_total, false) == 0 && SumOf(g_total, true) == 0 &&
+        (SumOf(g_today, false) > 0 || SumOf(g_today, true) > 0)) {
+        g_total = g_today;
+        LogLine(L"cursor store: total.dat empty, seeded from today");
+    }
 
     g_cache.clear();
     g_inited = true;
@@ -405,11 +392,13 @@ uint64_t DataStamp() { return g_stamp; }
 void AddClick(int screenX, int screenY) {
     if (!g_inited) return;
     AddPoint(g_today, screenX, screenY, false);
+    AddPoint(g_total, screenX, screenY, false);
 }
 
 void AddMove(int screenX, int screenY) {
     if (!g_inited) return;
     AddPoint(g_today, screenX, screenY, true);
+    AddPoint(g_total, screenX, screenY, true);
 }
 
 bool GetView(uint32_t dayKey, GridView& out) {

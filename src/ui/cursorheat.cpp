@@ -38,18 +38,20 @@ RECT MonitorsUnion() {
 }
 
 // ---------------------------------------------------------------- 盒式模糊（uint64，可分离）
-void BoxBlur(const std::vector<uint64_t>& src, std::vector<uint64_t>& dst, int w, int h, int r) {
+// ---------------------------------------------------------------- 盒式模糊（double，可分离）
+// 用 double 保留小数：点击只有 1~2 次，整数除法会把小计数归零导致热力消失
+void BoxBlur(const std::vector<double>& src, std::vector<double>& dst, int w, int h, int r) {
     if (r <= 0) {
         dst = src;
         return;
     }
-    dst.assign(src.size(), 0);
-    const uint64_t div = (uint64_t)(2 * r + 1);
-    // 水平
+    dst.assign(src.size(), 0.0);
+    const double div = (double)(2 * r + 1);
+    // 水平：src -> dst
     for (int y = 0; y < h; ++y) {
-        const uint64_t* row = &src[(size_t)y * w];
-        uint64_t* out = &dst[(size_t)y * w];
-        uint64_t acc = 0;
+        const double* row = &src[(size_t)y * w];
+        double* out = &dst[(size_t)y * w];
+        double acc = 0;
         for (int i = -r; i <= r; ++i) acc += row[std::clamp(i, 0, w - 1)];
         for (int x = 0; x < w; ++x) {
             out[x] = acc / div;
@@ -58,17 +60,18 @@ void BoxBlur(const std::vector<uint64_t>& src, std::vector<uint64_t>& dst, int w
             acc += row[xb] - row[xa];
         }
     }
-    // 垂直
+    // 垂直：dst -> tmp（不能原地读 dst，否则会污染滑动窗口产生横纹）
+    std::vector<double> tmp(src.size(), 0.0);
     for (int x = 0; x < w; ++x) {
-        uint64_t acc = 0;
+        double acc = 0;
         for (int i = -r; i <= r; ++i) acc += dst[(size_t)std::clamp(i, 0, h - 1) * w + x];
         for (int y = 0; y < h; ++y) {
-            uint64_t v = acc / div;
+            tmp[(size_t)y * w + x] = acc / div;
             acc -= dst[(size_t)std::clamp(y - r, 0, h - 1) * w + x];
             acc += dst[(size_t)std::clamp(y + r + 1, 0, h - 1) * w + x];
-            dst[(size_t)y * w + x] = v;
         }
     }
+    dst.swap(tmp);
 }
 
 // ---------------------------------------------------------------- 热力位图缓存
@@ -109,19 +112,19 @@ const Cache* HeatBitmap(const Params& p) {
     const int r = std::max(1, p.range / v.cellPx);        // 实心圆半径（格）
     const int rSoft = std::max(1, r / 2);                 // 软边半径（格）
 
-    std::vector<uint64_t> density(cells);
-    for (size_t i = 0; i < cells; ++i) density[i] = (uint64_t)grid[i];
+    std::vector<double> density(cells);
+    for (size_t i = 0; i < cells; ++i) density[i] = (double)grid[i];
 
-    std::vector<uint64_t> hard, soft, tmp;
+    std::vector<double> hard, soft, tmp;
     BoxBlur(density, hard, v.w, v.h, r);                  // 1 遍 = 实心
     BoxBlur(density, tmp, v.w, v.h, rSoft);
     BoxBlur(tmp, soft, v.w, v.h, rSoft);                  // 2 遍 = 线性过渡
 
     const double h = std::clamp(p.hardness, 0, 100) / 100.0;
-    uint64_t maxV = 0;
-    std::vector<uint64_t> final(cells);
+    double maxV = 0;
+    std::vector<double> final(cells);
     for (size_t i = 0; i < cells; ++i) {
-        final[i] = (uint64_t)(hard[i] * h + soft[i] * (1.0 - h) + 0.5);
+        final[i] = hard[i] * h + soft[i] * (1.0 - h);
         if (final[i] > maxV) maxV = final[i];
     }
 
@@ -144,17 +147,17 @@ const Cache* HeatBitmap(const Params& p) {
     HGDIOBJ old = SelectObject(dc, bmp);
     uint32_t* px = (uint32_t*)bits;
 
-    if (maxV == 0) {
+    if (maxV <= 0) {
         memset(px, 0, cells * 4);
     } else {
         for (size_t i = 0; i < cells; ++i) {
-            uint64_t d = final[i];
-            if (d == 0) {
+            double d = final[i];
+            if (d <= 0) {
                 px[i] = 0;   // 无数据：透明，不上色
                 continue;
             }
-            double t = (double)d / (double)maxV;   // 1 = 最热
-            COLORREF c = theme::HeatAt(1.0 - t);  // 最热→pos0，最冷→pos1
+            double t = d / maxV;                    // 1 = 最热
+            COLORREF c = theme::HeatAt(1.0 - t);   // 最热→pos0，最冷→pos1
             int R = GetRValue(c), G = GetGValue(c), B = GetBValue(c);
             px[i] = 0xFF000000u | ((uint32_t)R << 16) | ((uint32_t)G << 8) | (uint32_t)B;
         }
@@ -237,6 +240,22 @@ void Paint(HDC dst, const RECT& rc, const Params& p, double zoom, POINT offset) 
     auto tx = [&](int x) { return (int)lround(cx + (x - wx) * scale); };
     auto ty = [&](int y) { return (int)lround(cy + (y - wy) * scale); };
 
+    // 热力（先画，虚线画在其上）
+    const Cache* hb = HeatBitmap(p);
+    if (hb && hb->dc) {
+        cursorstore::GridView v;
+        if (cursorstore::GetView(p.dayKey, v) && v.valid) {
+            RECT g = {v.originX, v.originY, v.originX + v.w * v.cellPx,
+                      v.originY + v.h * v.cellPx};
+            RECT d = {tx(g.left), ty(g.top), tx(g.right), ty(g.bottom)};
+            if (d.right > d.left && d.bottom > d.top) {
+                BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+                AlphaBlend(dst, d.left, d.top, d.right - d.left, d.bottom - d.top, hb->dc, 0, 0,
+                           hb->w, hb->h, bf);
+            }
+        }
+    }
+
     // 显示器虚线框
     struct DrawCtx {
         HDC dc;
@@ -258,22 +277,6 @@ void Paint(HDC dst, const RECT& rc, const Params& p, double zoom, POINT offset) 
         return TRUE;
     };
     EnumDisplayMonitors(nullptr, nullptr, drawMon, (LPARAM)&dctx);
-
-    // 热力
-    const Cache* hb = HeatBitmap(p);
-    if (hb && hb->dc) {
-        cursorstore::GridView v;
-        if (cursorstore::GetView(p.dayKey, v) && v.valid) {
-            RECT g = {v.originX, v.originY, v.originX + v.w * v.cellPx,
-                      v.originY + v.h * v.cellPx};
-            RECT d = {tx(g.left), ty(g.top), tx(g.right), ty(g.bottom)};
-            if (d.right > d.left && d.bottom > d.top) {
-                BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-                AlphaBlend(dst, d.left, d.top, d.right - d.left, d.bottom - d.top, hb->dc, 0, 0,
-                           hb->w, hb->h, bf);
-            }
-        }
-    }
 
     RestoreDC(dst, save);
 }
