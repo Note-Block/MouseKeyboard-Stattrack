@@ -81,14 +81,25 @@ int KeyCountMax(const Counts& c) {
     return mx;
 }
 
-std::wstring FmtWan(uint64_t v) {
-    if (v < 10000) return L"";
-    return FmtDouble((double)v / 10000.0, 2) + L"W";
+std::wstring FmtPlainDouble(double v, int decimals) {
+    if (!std::isfinite(v)) v = 0.0;
+    wchar_t fmt[8];
+    swprintf_s(fmt, L"%%.%df", decimals < 0 ? 0 : (decimals > 6 ? 6 : decimals));
+    wchar_t raw[64];
+    swprintf_s(raw, fmt, v);
+    return raw;
 }
 
-std::wstring FmtKm(double meters) {
-    if (meters < 1000.0) return L"";
-    return FmtDouble(meters / 1000.0, 2) + L"KM";
+// 小字自动单位：次数进入百位起标注「万次」
+std::wstring FmtWanCi(uint64_t v) {
+    if (v < 100) return L"";
+    return FmtPlainDouble((double)v / 10000.0, 2) + L"万次";
+}
+
+// 小字自动单位：移动超过 10 米标注「公里」
+std::wstring FmtKmCi(double meters) {
+    if (meters <= 10.0) return L"";
+    return FmtPlainDouble(meters / 1000.0, 2) + L"公里";
 }
 
 // ---------------- 布局 ----------------
@@ -331,12 +342,13 @@ void PaintPanel(HDC dc) {
     DrawTextLeft(dc, sub, sr, g_fonts.label, theme::TextDim);
 
     // ----- 第一格：键盘 -----
-    DrawValueCell(dc, g.cellA, L"键盘敲击", FmtU64(c.keys), FmtWan(c.keys), g_fonts.big);
+    DrawValueCell(dc, g.cellA, L"键盘敲击", FmtPlainU64(c.keys) + L" 次", FmtWanCi(c.keys),
+                  g_fonts.big);
     VLineC(dc, g.panel.top + (int)lround(10 * g.s), g.panel.bottom - (int)lround(10 * g.s),
            g.cellA.right, theme::Mix(theme::PanelBg, theme::Border, 0.30));
 
     // ----- 第二格：鼠标移动 -----
-    DrawValueCell(dc, g.cellB, L"鼠标移动", FmtDist(c.moveM, 2) + L" M", FmtKm(c.moveM),
+    DrawValueCell(dc, g.cellB, L"鼠标移动", FmtPlainDouble(c.moveM, 2) + L" 米", FmtKmCi(c.moveM),
                   g_fonts.big);
     VLineC(dc, g.panel.top + (int)lround(10 * g.s), g.panel.bottom - (int)lround(10 * g.s),
            g.cellB.right, theme::Mix(theme::PanelBg, theme::Border, 0.30));
@@ -357,7 +369,7 @@ void PaintPanel(HDC dc) {
         {1, 3, L"滚轮下", c.wDn},
     };
     for (const auto& it : items) {
-        DrawValueCell(dc, g.grid[it.r][it.c], it.label, FmtU64(it.v), FmtWan(it.v),
+        DrawValueCell(dc, g.grid[it.r][it.c], it.label, FmtPlainU64(it.v) + L" 次", FmtWanCi(it.v),
                       g_fonts.stat);
     }
     DrawPanelButton(dc, g.btnSettings, L"设置", g_hover == 1);
