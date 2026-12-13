@@ -101,45 +101,37 @@ const Cache* HeatBitmap(const Params& p) {
         return nullptr;
     }
     const uint64_t stamp = cursorstore::DataStamp();
-    // 位图分辨率：每格 kRes 像素（提高分辨率，放大后不发糊/菱形）
+    // 模糊在「格分辨率」上做（快），最后再双线性上采样到 kRes 倍画布（细腻）
     constexpr int kRes = 2;
-    const int bw = v.w * kRes, bh = v.h * kRes;
-    // 笔刷半径换算到位图像素（位图像素 = cellPx/kRes 物理像素）
-    const int radiusPx = std::max(1, p.range * kRes / v.cellPx);
+    const int rCells = std::max(1, p.range / v.cellPx);
+    const int rSoft = std::max(1, rCells / 2);
     if (g_cache.dc && g_cache.dayKey == p.dayKey && g_cache.move == p.move &&
         g_cache.range == p.range && g_cache.hardness == p.hardness && g_cache.stamp == stamp &&
-        g_cache.radiusCells == radiusPx && g_cache.bg == theme::HeatAt(1.0)) {
+        g_cache.radiusCells == rCells && g_cache.bg == theme::HeatAt(1.0)) {
         return &g_cache;
     }
 
     const uint32_t* grid = p.move ? v.move : v.click;
-    // 展开到 bw×bh（每格 kRes×kRes 相同密度）
-    std::vector<double> density((size_t)bw * bh, 0.0);
-    for (int gy = 0; gy < v.h; ++gy) {
-        for (int gx = 0; gx < v.w; ++gx) {
-            double val = (double)grid[(size_t)gy * v.w + gx];
-            for (int dy = 0; dy < kRes; ++dy) {
-                double* row = &density[(size_t)(gy * kRes + dy) * bw + gx * kRes];
-                for (int dx = 0; dx < kRes; ++dx) row[dx] = val;
-            }
-        }
-    }
+    const size_t cells = (size_t)v.w * v.h;
 
-    const int r3 = std::max(1, radiusPx / 2);
+    std::vector<double> density(cells);
+    for (size_t i = 0; i < cells; ++i) density[i] = (double)grid[i];
+
     std::vector<double> hard, soft, t1, t2;
-    BoxBlur(density, hard, bw, bh, radiusPx);   // 1 遍：实心
-    BoxBlur(density, t1, bw, bh, r3);           // 3 遍：高斯近似（圆形，无菱形方角）
-    BoxBlur(t1, t2, bw, bh, r3);
-    BoxBlur(t2, soft, bw, bh, r3);
+    BoxBlur(density, hard, v.w, v.h, rCells);   // 1 遍：实心
+    BoxBlur(density, t1, v.w, v.h, rSoft);      // 3 遍：高斯近似（圆形）
+    BoxBlur(t1, t2, v.w, v.h, rSoft);
+    BoxBlur(t2, soft, v.w, v.h, rSoft);
 
     const double h = std::clamp(p.hardness, 0, 100) / 100.0;
     double maxV = 0;
-    std::vector<double> final((size_t)bw * bh);
-    for (size_t i = 0; i < final.size(); ++i) {
+    std::vector<double> final(cells);
+    for (size_t i = 0; i < cells; ++i) {
         final[i] = hard[i] * h + soft[i] * (1.0 - h);
         if (final[i] > maxV) maxV = final[i];
     }
 
+    const int bw = v.w * kRes, bh = v.h * kRes;
     FreeCache();
     BITMAPINFO bi = {};
     bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -163,23 +155,37 @@ const Cache* HeatBitmap(const Params& p) {
     const int bgR = GetRValue(bg), bgG = GetGValue(bg), bgB = GetBValue(bg);
     const uint32_t bgPx = 0xFF000000u | ((uint32_t)bgR << 16) | ((uint32_t)bgG << 8) | (uint32_t)bgB;
     const double eps = maxV * 1e-4;
-    for (size_t i = 0; i < final.size(); ++i) {
-        double d = (maxV <= 0) ? 0.0 : final[i];
-        if (d <= eps) {
-            px[i] = bgPx;
-            continue;
+    const double inv = 1.0 / (double)kRes;
+    for (int by = 0; by < bh; ++by) {
+        const double fy = std::clamp((by + 0.5) * inv - 0.5, 0.0, (double)(v.h - 1));
+        const int y0 = (int)fy, y1 = std::min(y0 + 1, v.h - 1);
+        const double wy = fy - y0;
+        const double* r0 = &final[(size_t)y0 * v.w];
+        const double* r1 = &final[(size_t)y1 * v.w];
+        uint32_t* out = px + (size_t)by * bw;
+        for (int bx = 0; bx < bw; ++bx) {
+            const double fx = std::clamp((bx + 0.5) * inv - 0.5, 0.0, (double)(v.w - 1));
+            const int x0 = (int)fx, x1 = std::min(x0 + 1, v.w - 1);
+            const double wx = fx - x0;
+            const double a = r0[x0] + (r0[x1] - r0[x0]) * wx;
+            const double b = r1[x0] + (r1[x1] - r1[x0]) * wx;
+            const double d = (maxV <= 0) ? 0.0 : (a + (b - a) * wy);
+            if (d <= eps) {
+                out[bx] = bgPx;
+                continue;
+            }
+            const double t = d / maxV;
+            COLORREF c = theme::HeatAt(1.0 - t);
+            out[bx] = 0xFF000000u | ((uint32_t)GetRValue(c) << 16) | ((uint32_t)GetGValue(c) << 8) |
+                      (uint32_t)GetBValue(c);
         }
-        double t = d / maxV;
-        COLORREF c = theme::HeatAt(1.0 - t);
-        int R = GetRValue(c), G = GetGValue(c), B = GetBValue(c);
-        px[i] = 0xFF000000u | ((uint32_t)R << 16) | ((uint32_t)G << 8) | (uint32_t)B;
     }
 
     g_cache.dayKey = p.dayKey;
     g_cache.move = p.move;
     g_cache.range = p.range;
     g_cache.hardness = p.hardness;
-    g_cache.radiusCells = radiusPx;
+    g_cache.radiusCells = rCells;
     g_cache.stamp = stamp;
     g_cache.bg = bg;
     g_cache.bmp = bmp;
