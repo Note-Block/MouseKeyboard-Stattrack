@@ -107,7 +107,10 @@ def main():
     for i in range(days, -1, -1):
         d = today - timedelta(days=i)
         blob, info = make_day(d, rng)
-        name = os.path.join(target, d.strftime("%Y%m%d") + ".dat")
+        # 新目录结构：<target>\按钮\YYYY\MM\YYYYMMDD.dat
+        day_dir = os.path.join(target, "按钮", d.strftime("%Y"), d.strftime("%m"))
+        os.makedirs(day_dir, exist_ok=True)
+        name = os.path.join(day_dir, d.strftime("%Y%m%d") + ".dat")
         with open(name, "wb") as f:
             f.write(blob)
         if total is None:
@@ -127,9 +130,11 @@ def main():
         total["keys"], total["lb"], total["rb"], total["mb"], total["x1"], total["x2"],
         total["wu"], total["wd"], total["mouse_m"], total["pen_m"],
     )
-    with open(os.path.join(target, "total.dat"), "wb") as f:
+    button_dir = os.path.join(target, "按钮")
+    os.makedirs(button_dir, exist_ok=True)
+    with open(os.path.join(button_dir, "total.dat"), "wb") as f:
         f.write(header + struct.pack("<512Q", *total["kc"]))
-    print("seeded", days + 1, "days into", target)
+    print("seeded", days + 1, "days into", button_dir)
 
 
 if __name__ == "__main__":
