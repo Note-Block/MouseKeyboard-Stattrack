@@ -34,4 +34,7 @@ void MaxOf(const GridView& v, uint32_t& maxClick, uint32_t& maxMove);
 // 当前逻辑日（与键盘统计一致）
 uint32_t TodayKey();
 
+// 数据版本号：每次落点/换日 +1，渲染用它做缓存失效
+uint64_t DataStamp();
+
 } // namespace cursorstore

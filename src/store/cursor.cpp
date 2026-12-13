@@ -46,6 +46,7 @@ struct Space {
 Space g_today, g_total;
 std::map<uint32_t, Space> g_cache;   // 历史日缓存
 uint32_t g_todayKey = 0;
+uint64_t g_stamp = 0;
 uint64_t g_lastSave = 0;
 bool     g_inited = false;
 
@@ -300,6 +301,7 @@ void AddPoint(Space& s, int sx, int sy, bool isMove) {
     if (cx < 0 || cy < 0 || cx >= s.w || cy >= s.h) return;
     auto& v = isMove ? s.move : s.click;
     ++v[(size_t)cy * s.w + cx];
+    ++g_stamp;
 }
 
 void MergeInto(Space& dst, const Space& src) {
@@ -397,6 +399,8 @@ void OnTimer() {
 }
 
 uint32_t TodayKey() { return g_todayKey; }
+
+uint64_t DataStamp() { return g_stamp; }
 
 void AddClick(int screenX, int screenY) {
     if (!g_inited) return;

@@ -96,6 +96,7 @@
   <ItemGroup>
     <ClCompile Include="src\app\autostart.cpp" />
     <ClCompile Include="src\ui\calendar.cpp" />
+    <ClCompile Include="src\ui\cursorheat.cpp" />
     <ClCompile Include="src\ui\appicon.cpp" />
     <ClCompile Include="src\ui\appearance.cpp" />
 <ClCompile Include="src\ui\heatgrad.cpp" />
