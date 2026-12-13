@@ -47,16 +47,46 @@ uint32_t g_today = 0;
 uint64_t g_lastSave = 0;
 bool     g_inited = false;
 
-std::wstring FilePathFor(uint32_t dayKey) {
-    wchar_t name[64];
-    if (dayKey == 0)
-        swprintf_s(name, L"total.dat");
-    else {
-        int y, m, d;
-        SplitDayKey(dayKey, y, m, d);
-        swprintf_s(name, L"%04d%02d%02d.dat", y, m, d);
+// 数据目录结构（1.3.0 起）：
+//   data\按钮\YYYY\MM\YYYYMMDD.dat
+//   data\按钮\total.dat
+// 旧版扁平 data\YYYYMMDD.dat 会在启动时自动归类（见 MigrateLegacyLayout）
+std::wstring ButtonDir() { return GetDataDir() + L"\\按钮"; }
+
+std::wstring YearMonthDir(int y, int m) {
+    wchar_t buf[64];
+    swprintf_s(buf, L"%ls\\%04d\\%02d", ButtonDir().c_str(), y, m);
+    return buf;
+}
+
+// 逐级创建目录（CreateDirectory 只建一级，这里按分隔符逐段建）
+void EnsureDirDeep(const std::wstring& dir) {
+    std::wstring cur;
+    cur.reserve(dir.size());
+    for (size_t i = 0; i < dir.size(); ++i) {
+        wchar_t ch = dir[i];
+        cur.push_back(ch);
+        if ((ch == L'\\' || ch == L'/') && cur.size() > 3) {
+            // 跳过 "D:\" 这种只有盘符的情况
+            if (cur[cur.size() - 2] != L':')
+                CreateDirectoryW(cur.substr(0, cur.size() - 1).c_str(), nullptr);
+        }
     }
-    return GetDataDir() + L"\\" + name;
+    if (!cur.empty()) CreateDirectoryW(cur.c_str(), nullptr);
+}
+
+void EnsureParentOf(const std::wstring& path) {
+    size_t p = path.find_last_of(L'\\');
+    if (p != std::wstring::npos && p > 0) EnsureDirDeep(path.substr(0, p));
+}
+
+std::wstring FilePathFor(uint32_t dayKey) {
+    if (dayKey == 0) return ButtonDir() + L"\\total.dat";
+    int y, m, d;
+    SplitDayKey(dayKey, y, m, d);
+    wchar_t name[32];
+    swprintf_s(name, L"%04d%02d%02d.dat", y, m, d);
+    return YearMonthDir(y, m) + L"\\" + name;
 }
 
 bool WriteCounts(const std::wstring& path, uint32_t dayKey, const Counts& c) {
@@ -69,6 +99,7 @@ bool WriteCounts(const std::wstring& path, uint32_t dayKey, const Counts& c) {
     h.wUp = c.wUp; h.wDn = c.wDn;
     h.moveM = c.moveM;
 
+    EnsureParentOf(path);
     const std::wstring tmp = path + L".tmp";
     FILE* f = nullptr;
     if (_wfopen_s(&f, tmp.c_str(), L"wb") != 0 || !f) return false;
@@ -201,32 +232,155 @@ static void LoadInto(AtomicCounts& a, const Counts& c) {
     for (int i = 0; i < KEY_SLOTS; ++i) a.kc[i].store(c.kc[i]);
 }
 
-static void ScanIndex() {
-    g_index.clear();
-    std::wstring pattern = GetDataDir() + L"\\*.dat";
+// 文件名是否形如 YYYYMMDD.dat
+static bool ParseDayName(const std::wstring& name, uint32_t& key) {
+    if (name.size() != 12) return false;
+    if (name.compare(8, 4, L".dat") != 0) return false;
+    for (int i = 0; i < 8; ++i)
+        if (name[i] < L'0' || name[i] > L'9') return false;
+    key = (uint32_t)wcstoul(name.substr(0, 8).c_str(), nullptr, 10);
+    return true;
+}
+
+static void IndexOneFile(const std::wstring& path, const std::wstring& name) {
+    uint32_t key = 0;
+    if (!ParseDayName(name, key)) return;
+    DiskHeaderV2 hd = {};
+    if (!ReadHeaderAny(path, hd)) return;
+    DaySummary s;
+    s.day = key;
+    s.keys = hd.keys;
+    s.clicks = hd.lb + hd.rb + hd.mb + hd.back + hd.forward;
+    s.moveM = hd.moveM;
+    g_index[key] = s;
+}
+
+static void ScanDayFilesIn(const std::wstring& dir) {
     WIN32_FIND_DATAW fd = {};
-    HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
+    HANDLE h = FindFirstFileW((dir + L"\\*.dat").c_str(), &fd);
     if (h == INVALID_HANDLE_VALUE) return;
     do {
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-        std::wstring name = fd.cFileName;
-        if (name.size() != 12) continue;
-        if (name.compare(8, 4, L".dat") != 0) continue;
-        bool digits = true;
-        for (int i = 0; i < 8; ++i)
-            if (name[i] < L'0' || name[i] > L'9') digits = false;
-        if (!digits) continue;
-        uint32_t key = (uint32_t)wcstoul(name.substr(0, 8).c_str(), nullptr, 10);
-        DiskHeaderV2 hd = {};
-        if (!ReadHeaderAny(GetDataDir() + L"\\" + name, hd)) continue;
-        DaySummary s;
-        s.day = key;
-        s.keys = hd.keys;
-        s.clicks = hd.lb + hd.rb + hd.mb + hd.back + hd.forward;
-        s.moveM = hd.moveM;
-        g_index[key] = s;
+        IndexOneFile(dir + L"\\" + fd.cFileName, fd.cFileName);
     } while (FindNextFileW(h, &fd));
     FindClose(h);
+}
+
+static void ScanIndex() {
+    g_index.clear();
+    // 新结构：data\按钮\YYYY\MM\*.dat
+    std::wstring base = ButtonDir();
+    WIN32_FIND_DATAW fdy = {};
+    HANDLE hy = FindFirstFileW((base + L"\\*").c_str(), &fdy);
+    if (hy != INVALID_HANDLE_VALUE) {
+        do {
+            if (!(fdy.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+            std::wstring yname = fdy.cFileName;
+            if (yname.size() != 4) continue;
+            bool digits = true;
+            for (wchar_t ch : yname)
+                if (ch < L'0' || ch > L'9') digits = false;
+            if (!digits) continue;
+            std::wstring ydir = base + L"\\" + yname;
+            WIN32_FIND_DATAW fdm = {};
+            HANDLE hm = FindFirstFileW((ydir + L"\\*").c_str(), &fdm);
+            if (hm == INVALID_HANDLE_VALUE) continue;
+            do {
+                if (!(fdm.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+                std::wstring mname = fdm.cFileName;
+                if (mname.size() != 2) continue;
+                ScanDayFilesIn(ydir + L"\\" + mname);
+            } while (FindNextFileW(hm, &fdm));
+            FindClose(hm);
+        } while (FindNextFileW(hy, &fdy));
+        FindClose(hy);
+    }
+    // 旧结构兜底：data\*.dat（迁移失败时数据也不会丢）
+    ScanDayFilesIn(GetDataDir());
+}
+
+// ---------------- 旧数据自动归类 ----------------
+
+static int CopyDirRecursive(const std::wstring& src, const std::wstring& dst) {
+    EnsureDirDeep(dst);
+    int n = 0;
+    WIN32_FIND_DATAW fd = {};
+    HANDLE h = FindFirstFileW((src + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    do {
+        std::wstring name = fd.cFileName;
+        if (name == L"." || name == L"..") continue;
+        std::wstring s = src + L"\\" + name;
+        std::wstring d = dst + L"\\" + name;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            n += CopyDirRecursive(s, d);
+        } else if (CopyFileW(s.c_str(), d.c_str(), FALSE)) {
+            ++n;
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return n;
+}
+
+// 把 data 根目录下的旧文件搬到新结构；首次迁移前整体备份
+static void MigrateLegacyLayout() {
+    const std::wstring root = GetDataDir();
+    std::vector<std::wstring> days;
+    bool hasTotal = false;
+
+    WIN32_FIND_DATAW fd = {};
+    HANDLE h = FindFirstFileW((root + L"\\*.dat").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            std::wstring name = fd.cFileName;
+            uint32_t key = 0;
+            if (ParseDayName(name, key)) days.push_back(name);
+            else if (_wcsicmp(name.c_str(), L"total.dat") == 0) hasTotal = true;
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    if (days.empty() && !hasTotal) return;
+
+    // 备份一次（目标已存在则跳过）
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    wchar_t bak[64];
+    swprintf_s(bak, L"data.bak-%04d%02d%02d-%02d%02d%02d", st.wYear, st.wMonth, st.wDay, st.wHour,
+               st.wMinute, st.wSecond);
+    std::wstring bakPath = GetExeDir() + L"\\" + bak;
+    if (!FileExists(bakPath)) {
+        int copied = CopyDirRecursive(root, bakPath);
+        LogLine(L"migrate: backup %d file(s) -> %ls", copied, bak);
+    }
+
+    EnsureDirDeep(ButtonDir());
+    int moved = 0, conflicts = 0;
+    auto moveTo = [&](const std::wstring& src, const std::wstring& dst) {
+        EnsureParentOf(dst);
+        if (!FileExists(dst)) {
+            if (MoveFileW(src.c_str(), dst.c_str())) ++moved;
+            return;
+        }
+        // 目标已存在：旧文件挪到 _conflict 保留，避免重复处理也不丢数据
+        std::wstring cdir = ButtonDir() + L"\\_conflict";
+        EnsureDirDeep(cdir);
+        std::wstring base = src.substr(src.find_last_of(L'\\') + 1);
+        std::wstring cand = cdir + L"\\" + base;
+        for (int i = 1; FileExists(cand); ++i) {
+            wchar_t suffix[16];
+            swprintf_s(suffix, L".%d", i);
+            cand = cdir + L"\\" + base + suffix;
+        }
+        if (MoveFileW(src.c_str(), cand.c_str())) ++conflicts;
+    };
+
+    for (const auto& name : days) {
+        uint32_t key = (uint32_t)wcstoul(name.substr(0, 8).c_str(), nullptr, 10);
+        moveTo(root + L"\\" + name, FilePathFor(key));
+    }
+    if (hasTotal) moveTo(root + L"\\total.dat", FilePathFor(0));
+    LogLine(L"migrate: moved=%d conflicts=%d", moved, conflicts);
 }
 
 static void SumInto(Counts& total, const Counts& c) {
@@ -240,6 +394,8 @@ static void SumInto(Counts& total, const Counts& c) {
 
 bool Init() {
     EnsureDirectory(GetDataDir());
+    EnsureDirDeep(ButtonDir());
+    MigrateLegacyLayout();   // 旧版扁平文件自动归入「按钮」的年/月子目录
     g_inited = true;
     ScanIndex();
     g_today = DayKeyNow(g_cfg.dayStartHour);

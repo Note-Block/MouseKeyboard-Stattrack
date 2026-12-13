@@ -1,4 +1,8 @@
-"""把旧版 AHK（KMCounter.ini）的历史记录导入为新的 data/*.dat 格式。
+"""把旧版 AHK（KMCounter.ini）的历史记录导入为新的 data 格式。
+
+输出结构（1.3.0 起）：
+  <目标 data 目录>\\按钮\\YYYY\\MM\\YYYYMMDD.dat
+  <目标 data 目录>\\按钮\\total.dat
 
 映射关系：
   keystrokes        -> keys
@@ -79,6 +83,13 @@ def section_counts(sec):
     return keys, lb, rb, mb, xb, wup, wdn, move, kc
 
 
+def day_path(out_dir, name):
+    """按新目录结构返回日文件路径：<data>\\按钮\\YYYY\\MM\\YYYYMMDD.dat"""
+    path = os.path.join(out_dir, "按钮", name[:4], name[4:6], f"{name}.dat")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    return path
+
+
 def build_blob(day_key, keys, lb, rb, mb, back, wup, wdn, move, kc):
     header = struct.pack(
         "<4sIIIQQQQQQQQdd",
@@ -139,7 +150,7 @@ def main():
             total_fixed_scaled += fixed_map[name][1] * scale
         move *= scale
         blob = build_blob(int(name), keys, lb, rb, mb, xb, wup, wdn, move, kc)
-        with open(os.path.join(out_dir, f"{name}.dat"), "wb") as f:
+        with open(day_path(out_dir, name), "wb") as f:
             f.write(blob)
         written += 1
         for i, v in enumerate((keys, lb, rb, mb, xb, 0, wup, wdn)):
@@ -158,10 +169,12 @@ def main():
         print(f"（旧版 [total] 段：keys={tk} move={tmove:.0f}m；本工具按日文件重算）")
     blob = build_blob(0, total[0], total[1], total[2], total[3], total[4], total[6], total[7],
                       total_move, total_kc)
-    with open(os.path.join(out_dir, "total.dat"), "wb") as f:
+    button_dir = os.path.join(out_dir, "按钮")
+    os.makedirs(button_dir, exist_ok=True)
+    with open(os.path.join(button_dir, "total.dat"), "wb") as f:
         f.write(blob)
 
-    print(f"imported {written} day files -> {out_dir}")
+    print(f"imported {written} day files -> {button_dir}\\YYYY\\MM\\")
     print(f"total: keys={total[0]} lb={total[1]} rb={total[2]} mb={total[3]} "
           f"back={total[4]} wheelUp={total[6]} wheelDown={total[7]} move={total_move:.2f}m")
     return 0
