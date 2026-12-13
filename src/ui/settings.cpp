@@ -95,7 +95,7 @@ void Layout() {
                      g_cfg.dayStartHour, g_cfg.retentionDays,
                      g_cfg.cursorRange, g_cfg.cursorHardness, g_cfg.cursorSpeed};
     int mins[8] = {10, 10, 10, 0, 0, 1, 0, 1};
-    int maxs[8] = {32000, 5000, 5000, 23, 36500, 64, 100, 1000};
+    int maxs[8] = {32000, 5000, 5000, 23, 36500, 256, 100, 1000};
     g_fields.clear();
     for (int i = 0; i < 8; ++i) {
         Field f;

@@ -94,16 +94,15 @@ void FreeCache() {
     g_cache = Cache{};
 }
 
-const Cache* HeatBitmap(const Params& p, double baseScale) {
+const Cache* HeatBitmap(const Params& p) {
     cursorstore::GridView v;
     if (!cursorstore::GetView(p.dayKey, v) || !v.valid || v.w <= 0 || v.h <= 0) {
         FreeCache();
         return nullptr;
     }
     const uint64_t stamp = cursorstore::DataStamp();
-    // 笔刷半径按「默认缩放(zoom=1)下的显示像素」换算，保证小面板上也能看见
-    const int radiusCells =
-        std::max(1, (int)lround((double)std::max(1, p.range) / std::max(0.01, baseScale) / v.cellPx));
+    // 笔刷半径严格按设置（物理像素）：range / 格宽
+    const int radiusCells = std::max(1, p.range / v.cellPx);
     if (g_cache.dc && g_cache.dayKey == p.dayKey && g_cache.move == p.move &&
         g_cache.range == p.range && g_cache.hardness == p.hardness && g_cache.stamp == stamp &&
         g_cache.radiusCells == radiusCells && g_cache.bg == theme::Bg) {
@@ -242,7 +241,7 @@ void Paint(HDC dst, const RECT& rc, const Params& p, double zoom, POINT offset) 
     auto ty = [&](int y) { return (int)lround(cy + (y - wy) * scale); };
 
     // 热力（先画，虚线画在其上）
-    const Cache* hb = HeatBitmap(p, baseScale);
+    const Cache* hb = HeatBitmap(p);
     if (hb && hb->dc) {
         cursorstore::GridView v;
         if (cursorstore::GetView(p.dayKey, v) && v.valid) {

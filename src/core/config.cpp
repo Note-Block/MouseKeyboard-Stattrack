@@ -52,7 +52,7 @@ void LoadSettings() {
     g_cfg.themeBorder  = IniGetColor(f, L"theme", L"border", 0x6f7899);
     g_cfg.themeText    = IniGetColor(f, L"theme", L"text", 0xcdd2e6);
     // 光标热力图
-    g_cfg.cursorRange = std::clamp(IniGetInt(f, L"cursorheat", L"range", 16), 1, 64);
+    g_cfg.cursorRange = std::clamp(IniGetInt(f, L"cursorheat", L"range", 16), 1, 256);
     g_cfg.cursorHardness = std::clamp(IniGetInt(f, L"cursorheat", L"hardness", 0), 0, 100);
     g_cfg.cursorSpeed = IniGetInt(f, L"cursorheat", L"speed", 100);
     if (g_cfg.cursorSpeed < 1) g_cfg.cursorSpeed = 1;
