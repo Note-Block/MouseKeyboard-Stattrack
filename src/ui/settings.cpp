@@ -90,7 +90,7 @@ void Layout() {
     int rowY[8] = {S(104), S(140), S(176), S(602), S(638), S(822), S(856), S(890)};
     const wchar_t* labels[8] = {L"鼠标 DPI", L"数位板宽 毫米", L"数位板高 毫米",
                                 L"每天刷新时间 小时", L"历史保留天数 0为永久",
-                                L"影响范围 像素", L"影响硬度 %", L"移动速度阈值 cm/s"};
+                                L"影响点大小", L"影响点硬度", L"移动记录阈值"};
     int values[8] = {g_cfg.dpi, (int)lround(g_cfg.tabletWmm), (int)lround(g_cfg.tabletHmm),
                      g_cfg.dayStartHour, g_cfg.retentionDays,
                      g_cfg.cursorRange, g_cfg.cursorHardness, g_cfg.cursorSpeed};
@@ -282,8 +282,13 @@ void PaintAll(HDC dc) {
 
     // ---- 光标热力图 ----
     Section(dc, S(790), L"光标热力图");
-    for (int i = 5; i < 8; ++i) DrawLabel(dc, S(26), g_fields[i].rc.top + S(2), g_fields[i].label);
-    DrawHint(dc, S(26), S(918), L"范围=笔刷半径；硬度 0 线性过渡 ~ 100 实心；移动低于速度阈值不记录");
+    {
+        const int rightX = S(26) + S(196) + S(186);
+        for (int i = 5; i < 8; ++i) DrawLabel(dc, S(26), g_fields[i].rc.top + S(2), g_fields[i].label);
+        DrawHint(dc, rightX, g_fields[5].rc.top + S(3), L"光点半径");
+        DrawHint(dc, rightX, g_fields[6].rc.top + S(3), L"光点柔和度");
+        DrawHint(dc, rightX, g_fields[7].rc.top + S(3), L"单位: cm/s");
+    }
 
     // ---- 启动与运行 ----
     Section(dc, S(940), L"启动与运行");
