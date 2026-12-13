@@ -5,6 +5,12 @@
 
 IDI_APP ICON "app.ico"
 
+IDR_SND_POP    WAVE "sounds\\pop.wav"
+IDR_SND_STONE1 WAVE "sounds\\stone1.wav"
+IDR_SND_STONE2 WAVE "sounds\\stone2.wav"
+IDR_SND_STONE3 WAVE "sounds\\stone3.wav"
+IDR_SND_STONE4 WAVE "sounds\\stone4.wav"
+
 #ifdef DEVBUILD
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app_dev.manifest"
 #else
@@ -12,8 +18,8 @@ CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
 #endif
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION     1,2,2,0
- PRODUCTVERSION  1,2,2,0
+ FILEVERSION     1,3,0,0
+ PRODUCTVERSION  1,3,0,0
  FILEFLAGSMASK   0x3fL
  FILEFLAGS       0x0L
  FILEOS          VOS_NT_WINDOWS32
@@ -26,11 +32,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "Note-Block"
             VALUE "FileDescription",  "MouseKeyboard-Stattrack 键盘与鼠标使用统计"
-            VALUE "FileVersion",      "1.2.2.0"
+            VALUE "FileVersion",      "1.3.0.0"
             VALUE "InternalName",     "MouseKeyboard-Stattrack"
             VALUE "OriginalFilename", "MouseKeyboard-Stattrack.exe"
             VALUE "ProductName",      "MouseKeyboard-Stattrack"
-            VALUE "ProductVersion",   "1.2.2.0"
+            VALUE "ProductVersion",   "1.3.0.0"
         END
     END
     BLOCK "VarFileInfo"
