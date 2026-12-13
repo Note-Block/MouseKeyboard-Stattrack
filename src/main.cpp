@@ -12,6 +12,7 @@
 #include "input/input.h"
 #include "ui/settings.h"
 #include "store/store.h"
+#include "store/cursor.h"
 #include "ui/theme.h"
 #include "ui/ui.h"
 #include "core/util.h"
@@ -279,6 +280,7 @@ static LRESULT CALLBACK FrameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         case WM_TIMER:
             if (wParam == 2) {
                 store::OnTimer();
+                cursorstore::OnTimer();
                 static int tipTick = 0;
                 if (++tipTick >= 30) {
                     tipTick = 0;
@@ -300,14 +302,19 @@ static LRESULT CALLBACK FrameWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             return 0;
         }
         case WM_ENDSESSION:
-            if (wParam) store::SaveAll();
+            if (wParam) {
+                store::SaveAll();
+                cursorstore::SaveAll();
+            }
             return 0;
         case WM_DESTROY:
             KillTimer(hwnd, 2);
             TrayRemove();
             store::SaveAll();
+            cursorstore::SaveAll();
             input::Uninstall();
             store::Shutdown();
+            cursorstore::Shutdown();
             PostQuitMessage(0);
             return 0;
         default:
@@ -342,6 +349,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
     theme::LoadHeatGradient();
     devices::Init();
     store::Init();
+    cursorstore::Init();
 
     // 高优先级
     SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);

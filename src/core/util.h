@@ -7,6 +7,7 @@ std::wstring GetExeDir();
 std::wstring GetDataDir();      // <exe dir>\data 目录
 std::wstring GetSettingsPath(); // <exe dir>\settings.ini
 void EnsureDirectory(const std::wstring& dir);
+void EnsureDirectoryDeep(const std::wstring& dir);   // 逐级创建目录
 
 // ---------- 日期（以 startHour 为日界，默认 5 点） ----------
 uint32_t DayKeyNow(int startHour);                 // 逻辑日，形如 20261209

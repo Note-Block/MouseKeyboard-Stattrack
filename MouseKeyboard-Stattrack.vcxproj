@@ -108,6 +108,7 @@
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\ui\settings.cpp" />
     <ClCompile Include="src\store\store.cpp" />
+    <ClCompile Include="src\store\cursor.cpp" />
     <ClCompile Include="src\ui\theme.cpp" />
     <ClCompile Include="src\ui\ui.cpp" />
     <ClCompile Include="src\core\util.cpp" />
