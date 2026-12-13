@@ -38,3 +38,6 @@ issues/
 
 # 计划
 /docs/plan/
+
+# Python 缓存
+tools/__pycache__/
