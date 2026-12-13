@@ -311,6 +311,69 @@ uint64_t SumOf(const Space& s, bool isMove) {
     return sum;
 }
 
+void MergeInto(Space& dst, const Space& src) {
+    if (dst.empty() || src.empty()) return;
+    int dx = FloorDiv(src.originX - dst.originX, kCellPx);
+    int dy = FloorDiv(src.originY - dst.originY, kCellPx);
+    ExpandTo(dst, dx, dy, dx + src.w - 1, dy + src.h - 1);
+    dx = FloorDiv(src.originX - dst.originX, kCellPx);
+    dy = FloorDiv(src.originY - dst.originY, kCellPx);
+    for (int y = 0; y < src.h; ++y) {
+        uint32_t* dc = &dst.click[(size_t)(y + dy) * dst.w + dx];
+        uint32_t* dm = &dst.move[(size_t)(y + dy) * dst.w + dx];
+        const uint32_t* sc = &src.click[(size_t)y * src.w];
+        const uint32_t* sm = &src.move[(size_t)y * src.w];
+        for (int x = 0; x < src.w; ++x) { dc[x] += sc[x]; dm[x] += sm[x]; }
+    }
+}
+
+// 从所有日文件重建总计（今日用内存里的 g_today，其余读日文件）
+void RebuildTotalFromDays() {
+    const RECT uni = UnionOfMonitors();
+    Space total = MakeInitialSpace();
+    CoverRect(total, uni);
+    MergeInto(total, g_today);
+
+    const std::wstring root = CursorDir();
+    WIN32_FIND_DATAW fd{};
+    HANDLE hy = FindFirstFileW((root + L"\\*").c_str(), &fd);
+    if (hy != INVALID_HANDLE_VALUE) {
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+            if (fd.cFileName[0] == L'.') continue;
+            std::wstring ydir = root + L"\\" + fd.cFileName;
+            WIN32_FIND_DATAW fm{};
+            HANDLE hm = FindFirstFileW((ydir + L"\\*").c_str(), &fm);
+            if (hm == INVALID_HANDLE_VALUE) continue;
+            do {
+                if (!(fm.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+                if (fm.cFileName[0] == L'.') continue;
+                std::wstring mdir = ydir + L"\\" + fm.cFileName;
+                WIN32_FIND_DATAW ff{};
+                HANDLE hf = FindFirstFileW((mdir + L"\\*.dat").c_str(), &ff);
+                if (hf == INVALID_HANDLE_VALUE) continue;
+                do {
+                    if (ff.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                    std::wstring name = ff.cFileName;
+                    if (name.size() != 12) continue;
+                    uint32_t day = (uint32_t)wcstoul(name.substr(0, 8).c_str(), nullptr, 10);
+                    if (day == 0 || day == g_todayKey) continue;
+                    Space sp;
+                    if (ReadSpace(mdir + L"\\" + name, sp)) MergeInto(total, sp);
+                } while (FindNextFileW(hf, &ff));
+                FindClose(hf);
+            } while (FindNextFileW(hm, &fm));
+            FindClose(hm);
+        } while (FindNextFileW(hy, &fd));
+        FindClose(hy);
+    }
+    g_total = std::move(total);
+    CoverRect(g_total, uni);
+    LogLine(L"cursor store: total rebuilt clicks=%llu moves=%llu (today clicks=%llu moves=%llu)",
+            (unsigned long long)SumOf(g_total, false), (unsigned long long)SumOf(g_total, true),
+            (unsigned long long)SumOf(g_today, false), (unsigned long long)SumOf(g_today, true));
+}
+
 void FillView(const Space& s, GridView& out) {
     out = GridView{};
     if (s.empty()) return;
@@ -342,22 +405,10 @@ bool Init() {
 
     if (!ReadSpace(DayPath(g_todayKey), g_today)) g_today = MakeInitialSpace();
     CoverRect(g_today, uni);
-    if (!ReadSpace(DayPath(0), g_total)) g_total = MakeInitialSpace();
+    g_total = MakeInitialSpace();
     CoverRect(g_total, uni);
 
-    // 兜底：旧版本数据可能导致总计为空或坐标空间与今日不一致，统一重建为与今日一致
-    {
-        const bool totalEmpty = (SumOf(g_total, false) == 0 && SumOf(g_total, true) == 0);
-        const bool todayHasData = (SumOf(g_today, false) > 0 || SumOf(g_today, true) > 0);
-        const bool spaceMismatch = (g_total.originX != g_today.originX || g_total.originY != g_today.originY ||
-                                    g_total.w != g_today.w || g_total.h != g_today.h);
-        if ((totalEmpty && todayHasData) || spaceMismatch) {
-            g_total = g_today;
-            LogLine(L"cursor store: total rebuilt from today (empty=%d mismatch=%d)",
-                    (int)(totalEmpty && todayHasData), (int)spaceMismatch);
-        }
-    }
-
+    RebuildTotalFromDays();
     g_cache.clear();
     g_inited = true;
     g_lastSave = NowMs();

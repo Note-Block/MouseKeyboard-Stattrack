@@ -33,6 +33,7 @@ struct Geom {
     RECT kb = {};
     RECT heatPanel = {};   // 右侧 16:9 光标热力面板
     RECT btnHeat = {};     // 第一排键右侧的切换按钮
+    RECT btnReset = {};    // 切换按钮左侧的重置按钮
     std::vector<RECT> keys;
 };
 
@@ -207,6 +208,10 @@ void ComputeGeom(HWND hwnd) {
         int x = cx - bw / 2;
         int y = g.kb.top + (g.key - bh) / 2;
         g.btnHeat = {x, y, x + bw, y + bh};
+        // 重置按钮：切换按钮左侧，同高正方形
+        int side = bh;
+        int gap = std::max(2, g.gap);
+        g.btnReset = {x - gap - side, y, x - gap, y + side};
     }
 
     g.keys.clear();
@@ -422,6 +427,15 @@ void DrawKeyboard(HDC dc) {
 
 void DrawHeatToggle(HDC dc) {
     const Geom& g = g_geom;
+    // 重置按钮（↻）
+    {
+        bool rh = (g_hover == 5);
+        FillRectC(dc, g.btnReset, rh ? theme::Mix(theme::Bg, theme::Primary, 0.85)
+                                     : theme::Mix(theme::Bg, theme::Primary, 0.45));
+        FrameRectC(dc, g.btnReset, rh ? theme::Text : theme::Border, 1);
+        DrawTextC(dc, L"↻", g.btnReset, g_fonts.stat, rh ? theme::Text : theme::TextDim,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    }
     bool hover = (g_hover == 4);
     FillRectC(dc, g.btnHeat, hover ? theme::Mix(theme::Bg, theme::Primary, 0.85)
                                    : theme::Mix(theme::Bg, theme::Primary, 0.45));
@@ -537,6 +551,7 @@ int HitTest(POINT pt) {
     if (PtInRect(&g_geom.btnTotal, pt)) return 2;
     if (PtInRect(&g_geom.date, pt)) return 3;
     if (PtInRect(&g_geom.btnHeat, pt)) return 4;
+    if (PtInRect(&g_geom.btnReset, pt)) return 5;
     return 0;
 }
 
@@ -660,6 +675,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     return 0;
                 case 4:
                     g_heatMove = !g_heatMove;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                case 5:
+                    g_heatZoom = 1.0;
+                    g_heatOffset = {0, 0};
                     InvalidateRect(hwnd, nullptr, FALSE);
                     return 0;
                 default: break;
