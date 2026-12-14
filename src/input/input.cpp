@@ -1,5 +1,7 @@
 #include "input/input.h"
 
+#include "core/rules.h"
+
 #include "core/config.h"
 #include "input/devices.h"
 #include "store/store.h"
@@ -164,7 +166,13 @@ LRESULT CALLBACK LLKeyboard(int nCode, WPARAM wParam, LPARAM lParam) {
                 if (down) {
                     if (!g_keyDown[id]) {
                         g_keyDown[id] = true;
-                        BumpKey(id);
+                        // 名单要求把这个键当作光标点击（例如 osu! 的 Z/X/C）
+                        if (rules::KeyIsClick(ks->vkCode) && rules::RecordClick()) {
+                            POINT pt = {};
+                            if (GetCursorPos(&pt)) PushCap(pt.x, pt.y, 0);
+                        }
+                        // 点击键同样计入键盘；其余按键按「按键记录」开关
+                        if (rules::RecordKey()) BumpKey(id);
                     }
                 } else if (up) {
                     g_keyDown[id] = false;
@@ -195,6 +203,7 @@ LRESULT CALLBACK LLMouse(int nCode, WPARAM wParam, LPARAM lParam) {
 
                 // ---- 光标热力图移动采样 ----
                 {
+                    const bool recMove = rules::RecordMove();
                     const uint64_t now = NowMs();
                     if (g_capHaveLast) {
                         double dx = (double)(p.x - g_capLast.x);
@@ -217,7 +226,7 @@ LRESULT CALLBACK LLMouse(int nCode, WPARAM wParam, LPARAM lParam) {
                     double thresh = (double)g_capSpeedThresh.load(std::memory_order_relaxed) / 100.0;
                     if (g_capWinStart != 0 && g_capSpeed >= thresh) {
                         if (!g_capHaveEmit) {
-                            PushCap(p.x, p.y, 1);
+                            if (recMove) PushCap(p.x, p.y, 1);
                             g_capEmit = p;
                             g_capEmitT = now;
                             g_capHaveEmit = true;
@@ -230,14 +239,14 @@ LRESULT CALLBACK LLMouse(int nCode, WPARAM wParam, LPARAM lParam) {
                                 for (int i = 1; i <= steps; ++i) {
                                     int qx = g_capEmit.x + (int)lround(ex * i / steps);
                                     int qy = g_capEmit.y + (int)lround(ey * i / steps);
-                                    PushCap(qx, qy, 1);
+                                    if (recMove) PushCap(qx, qy, 1);
                                 }
                                 g_capEmit = p;
                                 g_capEmitT = now;
                             } else if (now - g_capEmitT >= 250 &&
                                        (p.x != g_capEmit.x || p.y != g_capEmit.y)) {
                                 // 慢速但达标：250ms 兜底，保证约 4 次/秒
-                                PushCap(p.x, p.y, 1);
+                                if (recMove) PushCap(p.x, p.y, 1);
                                 g_capEmit = p;
                                 g_capEmitT = now;
                             }
@@ -251,9 +260,9 @@ LRESULT CALLBACK LLMouse(int nCode, WPARAM wParam, LPARAM lParam) {
                 }
                 break;
             }
-            case WM_LBUTTONDOWN: BumpClick(0); if (IsClickButton(0)) PushCap(ms->pt.x, ms->pt.y, 0); break;
-            case WM_RBUTTONDOWN: BumpClick(1); if (IsClickButton(1)) PushCap(ms->pt.x, ms->pt.y, 0); break;
-            case WM_MBUTTONDOWN: BumpClick(2); if (IsClickButton(2)) PushCap(ms->pt.x, ms->pt.y, 0); break;
+            case WM_LBUTTONDOWN: BumpClick(0); if (IsClickButton(0) && rules::RecordClick()) PushCap(ms->pt.x, ms->pt.y, 0); break;
+            case WM_RBUTTONDOWN: BumpClick(1); if (IsClickButton(1) && rules::RecordClick()) PushCap(ms->pt.x, ms->pt.y, 0); break;
+            case WM_MBUTTONDOWN: BumpClick(2); if (IsClickButton(2) && rules::RecordClick()) PushCap(ms->pt.x, ms->pt.y, 0); break;
             case WM_XBUTTONDOWN: {
                 WORD btn = HIWORD(ms->mouseData);
                 if (btn == XBUTTON1) BumpClick(3);
