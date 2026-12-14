@@ -37,47 +37,23 @@ RECT MonitorsUnion() {
     return a.init ? a.r : RECT{0, 0, 1920, 1080};
 }
 
-// ---------------------------------------------------------------- 盒式模糊（double，可分离）
-// 用 double 保留小数：点击只有 1~2 次，整数除法会把小计数归零导致热力消失
-void BoxBlur(const std::vector<double>& src, std::vector<double>& dst, int w, int h, int r) {
-    if (r <= 0) {
-        dst = src;
-        return;
-    }
-    dst.assign(src.size(), 0.0);
-    const double div = (double)(2 * r + 1);
-    // 水平：src -> dst
-    for (int y = 0; y < h; ++y) {
-        const double* row = &src[(size_t)y * w];
-        double* out = &dst[(size_t)y * w];
-        double acc = 0;
-        for (int i = -r; i <= r; ++i) acc += row[std::clamp(i, 0, w - 1)];
-        for (int x = 0; x < w; ++x) {
-            out[x] = acc / div;
-            int xa = std::clamp(x - r, 0, w - 1);
-            int xb = std::clamp(x + r + 1, 0, w - 1);
-            acc += row[xb] - row[xa];
-        }
-    }
-    // 垂直：dst -> tmp（不能原地读 dst，否则会污染滑动窗口产生横纹）
-    std::vector<double> tmp(src.size(), 0.0);
-    for (int x = 0; x < w; ++x) {
-        double acc = 0;
-        for (int i = -r; i <= r; ++i) acc += dst[(size_t)std::clamp(i, 0, h - 1) * w + x];
-        for (int y = 0; y < h; ++y) {
-            tmp[(size_t)y * w + x] = acc / div;
-            acc -= dst[(size_t)std::clamp(y - r, 0, h - 1) * w + x];
-            acc += dst[(size_t)std::clamp(y + r + 1, 0, h - 1) * w + x];
-        }
-    }
-    dst.swap(tmp);
+// ---------------------------------------------------------------- 画笔（Photoshop 软圆笔）
+// u = 距离 / 半径。u <= hard 时满强度，hard 到 1 之间按余弦从 1 平滑降到 0。
+// 关键点：权重只看「到圆心的距离」，所以形状是圆，不是可分离模糊那样的方。
+constexpr double kPi = 3.14159265358979323846;
+
+double BrushWeight(double u, double hard) {
+    if (u >= 1.0) return 0.0;
+    if (u <= hard) return 1.0;
+    const double t = (u - hard) / std::max(1e-6, 1.0 - hard);
+    return 0.5 * (1.0 + std::cos(t * kPi));
 }
 
 // ---------------------------------------------------------------- 热力位图缓存
 struct Cache {
     uint32_t dayKey = 0;
     bool     move = false;
-    int      range = -1, hardness = -1, radiusCells = -1;
+    int      range = -1, hardness = -1, radiusCells = -1, mode = -1;
     uint64_t stamp = 0;
     COLORREF bg = 0;
     HDC      dc = nullptr;
@@ -101,35 +77,54 @@ const Cache* HeatBitmap(const Params& p) {
         return nullptr;
     }
     const uint64_t stamp = cursorstore::DataStamp();
-    // 模糊在「格分辨率」上做（快），最后再双线性上采样到 kRes 倍画布（细腻）
+    // 在「格分辨率」上用软圆笔逐个盖印，最后双线性上采样到 kRes 倍画布
     constexpr int kRes = 2;
     const int rCells = std::max(1, p.range / v.cellPx);
-    const int rSoft = std::max(1, rCells / 2);
     if (g_cache.dc && g_cache.dayKey == p.dayKey && g_cache.move == p.move &&
         g_cache.range == p.range && g_cache.hardness == p.hardness && g_cache.stamp == stamp &&
-        g_cache.radiusCells == rCells && g_cache.bg == theme::HeatAt(1.0)) {
+        g_cache.radiusCells == rCells && g_cache.bg == theme::HeatAt(1.0) &&
+        g_cache.mode == p.mode) {
         return &g_cache;
     }
 
     const uint32_t* grid = p.move ? v.move : v.click;
     const size_t cells = (size_t)v.w * v.h;
 
-    std::vector<double> density(cells);
-    for (size_t i = 0; i < cells; ++i) density[i] = (double)grid[i];
+    const double hard = std::clamp(p.hardness, 0, 100) / 100.0;
 
-    std::vector<double> hard, soft, t1, t2;
-    BoxBlur(density, hard, v.w, v.h, rCells);   // 1 遍：实心
-    BoxBlur(density, t1, v.w, v.h, rSoft);      // 3 遍：高斯近似（圆形）
-    BoxBlur(t1, t2, v.w, v.h, rSoft);
-    BoxBlur(t2, soft, v.w, v.h, rSoft);
-
-    const double h = std::clamp(p.hardness, 0, 100) / 100.0;
-    double maxV = 0;
-    std::vector<double> final(cells);
-    for (size_t i = 0; i < cells; ++i) {
-        final[i] = hard[i] * h + soft[i] * (1.0 - h);
-        if (final[i] > maxV) maxV = final[i];
+    // 画笔权重表：直径 2r+1，圆外为 0
+    const int kD = 2 * rCells + 1;
+    std::vector<double> wtab((size_t)kD * kD, 0.0);
+    for (int dy = -rCells; dy <= rCells; ++dy) {
+        for (int dx = -rCells; dx <= rCells; ++dx) {
+            const double u = std::sqrt((double)(dx * dx + dy * dy)) / (double)rCells;
+            wtab[(size_t)(dy + rCells) * kD + (dx + rCells)] = BrushWeight(u, hard);
+        }
     }
+
+    // 逐个格盖印累加（非零格才有代价，稀疏数据很快）
+    std::vector<double> final(cells, 0.0);
+    for (int gy = 0; gy < v.h; ++gy) {
+        const uint32_t* gros = &grid[(size_t)gy * v.w];
+        for (int gx = 0; gx < v.w; ++gx) {
+            const uint32_t c = gros[gx];
+            if (!c) continue;
+            const int y0 = std::max(0, gy - rCells), y1 = std::min(v.h - 1, gy + rCells);
+            const int x0 = std::max(0, gx - rCells), x1 = std::min(v.w - 1, gx + rCells);
+            for (int y = y0; y <= y1; ++y) {
+                const double* wrow = &wtab[(size_t)(y - gy + rCells) * kD + rCells];
+                double* drow = &final[(size_t)y * v.w];
+                for (int x = x0; x <= x1; ++x) {
+                    const double wv = wrow[x - gx];
+                    if (wv > 0.0) drow[x] += (double)c * wv;
+                }
+            }
+        }
+    }
+
+    double maxV = 0.0;
+    for (size_t i = 0; i < cells; ++i)
+        if (final[i] > maxV) maxV = final[i];
 
     const int bw = v.w * kRes, bh = v.h * kRes;
     FreeCache();
@@ -155,6 +150,18 @@ const Cache* HeatBitmap(const Params& p) {
     const int bgR = GetRValue(bg), bgG = GetGValue(bg), bgB = GetBValue(bg);
     const uint32_t bgPx = 0xFF000000u | ((uint32_t)bgR << 16) | ((uint32_t)bgG << 8) | (uint32_t)bgB;
     const double eps = maxV * 1e-4;
+    // 曲线在截断点的取值：先把底部抬到背景色，避免阈值处出现硬边
+    double curveEps = 0.0;
+    if (maxV > 0) {
+        const double ue = std::clamp(eps / maxV, 0.0, 1.0);
+        switch (p.mode) {
+            case 1: curveEps = std::sqrt(ue); break;
+            case 2: curveEps = std::pow(ue, 0.25); break;
+            case 3: curveEps = std::log(1.0 + eps) / std::log(1.0 + maxV); break;
+            default: curveEps = ue; break;
+        }
+    }
+    const double invCurve = 1.0 / std::max(1e-9, 1.0 - curveEps);
     const double inv = 1.0 / (double)kRes;
     for (int by = 0; by < bh; ++by) {
         const double fy = std::clamp((by + 0.5) * inv - 0.5, 0.0, (double)(v.h - 1));
@@ -174,7 +181,14 @@ const Cache* HeatBitmap(const Params& p) {
                 out[bx] = bgPx;
                 continue;
             }
-            const double t = d / maxV;
+            double t;
+            if (p.mode == 3) {
+                t = std::log(1.0 + d) / std::log(1.0 + maxV);   // 对数
+            } else {
+                const double u = std::clamp(d / maxV, 0.0, 1.0);
+                t = (p.mode == 1) ? std::sqrt(u) : (p.mode == 2) ? std::pow(u, 0.25) : u;
+            }
+            t = std::clamp((t - curveEps) * invCurve, 0.0, 1.0);
             COLORREF c = theme::HeatAt(1.0 - t);
             out[bx] = 0xFF000000u | ((uint32_t)GetRValue(c) << 16) | ((uint32_t)GetGValue(c) << 8) |
                       (uint32_t)GetBValue(c);
@@ -186,6 +200,7 @@ const Cache* HeatBitmap(const Params& p) {
     g_cache.range = p.range;
     g_cache.hardness = p.hardness;
     g_cache.radiusCells = rCells;
+    g_cache.mode = p.mode;
     g_cache.stamp = stamp;
     g_cache.bg = bg;
     g_cache.bmp = bmp;
