@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|x64">
@@ -104,6 +104,7 @@
 <ClCompile Include="src\core\config.cpp" />
     <ClCompile Include="src\input\devices.cpp" />
     <ClCompile Include="src\ui\devpicker.cpp" />
+    <ClCompile Include="src\ui\rulesui.cpp" />
     <ClCompile Include="src\ui\firstrun.cpp" />
     <ClCompile Include="src\input\input.cpp" />
     <ClCompile Include="src\ui\layout.cpp" />
@@ -114,6 +115,7 @@
     <ClCompile Include="src\ui\theme.cpp" />
     <ClCompile Include="src\ui\ui.cpp" />
     <ClCompile Include="src\core\util.cpp" />
+    <ClCompile Include="src\core\rules.cpp" />
     <ClInclude Include="src\app\app.h" />
     <ClInclude Include="src\app\autostart.h" />
     <ClInclude Include="src\ui\calendar.h" />
@@ -124,6 +126,7 @@
 <ClInclude Include="src\core\config.h" />
     <ClInclude Include="src\input\devices.h" />
     <ClInclude Include="src\ui\devpicker.h" />
+    <ClInclude Include="src\ui\rulesui.h" />
     <ClInclude Include="src\ui\firstrun.h" />
     <ClInclude Include="src\input\input.h" />
     <ClInclude Include="src\ui\layout.h" />
@@ -132,6 +135,7 @@
     <ClInclude Include="src\ui\theme.h" />
     <ClInclude Include="src\ui\ui.h" />
     <ClInclude Include="src\core\util.h" />
+    <ClInclude Include="src\core\rules.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="res\app.rc" />

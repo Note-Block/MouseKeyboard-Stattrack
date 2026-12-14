@@ -6,6 +6,7 @@
 #include "ui/appearance.h"
 #include "input/devices.h"
 #include "ui/devpicker.h"
+#include "ui/rulesui.h"
 #include "store/store.h"
 #include "ui/theme.h"
 #include "core/util.h"
@@ -50,6 +51,7 @@ int    g_colorMode = 2;   // 色阶：0 线性 1 平方根 2 幂律 3 对数
 RECT g_btnDevice = {}, g_btnMap = {}, g_btnAutostart = {}, g_btnSave = {}, g_btnCancel = {},
      g_btnMouse = {}, g_btnTablet = {}, g_btnOther = {}, g_btnAppearance = {},
      g_btnOpenDir = {}, g_btnRebuild = {};
+RECT g_btnRules = {};
 RECT g_btnColor[4] = {};   // 色阶四段
 int  g_hover = -1;
 
@@ -126,7 +128,8 @@ void Layout() {
     g_btnOpenDir = {ctlX, S(668), ctlX + btnW, S(668) + btnH};
     g_btnRebuild = {ctlX, S(736), ctlX + btnW, S(736) + btnH};
     // 开机启动左右拉通，与上方分隔线同宽
-    g_btnAutostart = {pad, S(1002), g_W - pad, S(1002) + S(30)};
+    g_btnRules = {ctlX, S(958), ctlX + btnW, S(958) + btnH};
+    g_btnAutostart = {pad, S(1036), g_W - pad, S(1036) + S(30)};
     g_btnSave = {g_W - pad - S(212), g_H - pad - S(34), g_W - pad - S(112), g_H - pad};
     g_btnCancel = {g_W - pad - S(100), g_btnSave.top, g_W - pad, g_btnSave.bottom};
     (void)labelX;
@@ -312,10 +315,13 @@ void PaintAll(HDC dc) {
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
         DrawHint(dc, rightX, S(929), L"越靠右压缩越强");
+        DrawLabel(dc, S(26), S(960), L"特殊程序");
+        DrawButton(dc, g_btnRules, L"添加/删除程序", false, g_hover == 16);
+        DrawHint(dc, rightX, S(963), L"详细更改程序记录");
     }
 
     // ---- 启动与运行 ----
-    Section(dc, S(974), L"启动与运行");
+    Section(dc, S(1008), L"启动与运行");
     {
         // 开机启动是“状态开关”而不是重要动作：底色保持主题色，用高光色描边/文字表示已开启
         const bool on = app::AutostartEnabled();
@@ -325,15 +331,15 @@ void PaintAll(HDC dc) {
         DrawTextC(dc, on ? L"开机启动：已开启" : L"开机启动：未开启", r, g_fonts.body,
                   on ? theme::Hot : theme::Text);
     }
-    DrawSmall(dc, S(26), S(1044), L"以任务计划 " APP_TASK_NAME L" 在登录时以最高权限启动，不会弹出 UAC");
+    DrawSmall(dc, S(26), S(1078), L"以任务计划 " APP_TASK_NAME L" 在登录时以最高权限启动，不会弹出 UAC");
 
     // ---- 状态 ----
     auto st = input::Status();
     std::wstring hooks = st.hooksOK ? L"钩子正常" : L"钩子异常，需重启程序";
     std::wstring raw = st.rawActive ? (L"Raw Input 正常：" + devices::LastActiveName())
                                      : L"Raw Input 暂无数据 请晃晃设备";
-    DrawSmall(dc, S(26), S(1070), L"状态 · " + hooks + L" · " + raw, theme::TextDim);
-    DrawSmall(dc, S(26), S(1090), L"鼠标 " + std::to_wstring(devices::CountMouse()) + L" 个 数位板 " +
+    DrawSmall(dc, S(26), S(1104), L"状态 · " + hooks + L" · " + raw, theme::TextDim);
+    DrawSmall(dc, S(26), S(1124), L"鼠标 " + std::to_wstring(devices::CountMouse()) + L" 个 数位板 " +
               std::to_wstring(devices::CountTablet()) + L" 个", theme::TextFaint);
 
     DrawButton(dc, g_btnSave, L"保存", true, g_hover == 6);
@@ -352,6 +358,7 @@ int HitTest(POINT pt) {
     if (PtInRect(&g_btnTablet, pt)) return 9;
     if (PtInRect(&g_btnOther, pt)) return 10;
     if (PtInRect(&g_btnAppearance, pt)) return 11;
+    if (PtInRect(&g_btnRules, pt)) return 16;
     for (int i = 0; i < 4; ++i)
         if (PtInRect(&g_btnColor[i], pt)) return 12 + i;
     return -1;
@@ -390,7 +397,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             g_dpi = DpiOf(hwnd);
             g_s = g_dpi / 96.0;
             g_W = S(600);
-            g_H = S(1154);
+            g_H = S(1188);
             RECT rc = {0, 0, g_W, g_H};
             AdjustWindowRectExForDpi(&rc, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, 0, g_dpi);
             SetWindowPos(hwnd, HWND_TOP, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
@@ -473,6 +480,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 case 10:
                     devpicker::Open(hwnd, devpicker::Mode::All);
                     InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                case 16:
+                    rulesui::Open(g_hwnd);
                     return 0;
                 case 11:
                     appearance::Open(hwnd);

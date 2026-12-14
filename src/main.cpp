@@ -1,6 +1,8 @@
 #include "app/app.h"
 #include "ui/appicon.h"
 #include "ui/about.h"
+#include "ui/rulesui.h"
+#include "core/rules.h"
 
 #include "app/autostart.h"
 #include "ui/calendar.h"
@@ -355,6 +357,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
     devices::Init();
     store::Init();
     cursorstore::Init();
+    rules::Load();
 
     // 高优先级
     SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
@@ -365,6 +368,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
     calendar::RegisterClass(inst);
     settings_ui::RegisterClass(inst);
     about_ui::RegisterClass(inst);
+    rulesui::RegisterClass(inst);
     devpicker::RegisterClass(inst);
     appearance::RegisterClass(inst);
     heatgrad::RegisterClass(inst);
