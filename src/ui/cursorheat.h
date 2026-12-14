@@ -9,6 +9,7 @@ struct Params {
     bool     move = false; // false=点击 true=移动
     int      range = 16;   // 影响范围（px）
     int      hardness = 0; // 影响硬度 0-100
+    int      mode = 2;     // 色阶 0 线性 1 平方根 2 幂律 3 对数
 };
 
 // 把热力图（显示器虚线框 + 热力）画进 dst 的 rc 区域

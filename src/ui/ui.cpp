@@ -466,6 +466,7 @@ void PaintHeatPanel(HDC dc) {
     cp.move = g_heatMove;
     cp.range = g_cfg.cursorRange;
     cp.hardness = g_cfg.cursorHardness;
+    cp.mode = g_cfg.cursorColorMode;
     cursorheat::Paint(dc, inner, cp, g_heatZoom, g_heatOffset);
     FrameRectC(dc, g.heatPanel, theme::Border, 1);
     DrawHeatToggle(dc);
