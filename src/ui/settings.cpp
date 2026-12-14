@@ -45,10 +45,12 @@ std::vector<Field> g_fields;
 std::vector<std::pair<std::wstring, int>> g_mapOptions;
 int    g_mapSel = 0;
 int    g_deviceMode = 0;
+int    g_colorMode = 2;   // 色阶：0 线性 1 平方根 2 幂律 3 对数
 
 RECT g_btnDevice = {}, g_btnMap = {}, g_btnAutostart = {}, g_btnSave = {}, g_btnCancel = {},
      g_btnMouse = {}, g_btnTablet = {}, g_btnOther = {}, g_btnAppearance = {},
      g_btnOpenDir = {}, g_btnRebuild = {};
+RECT g_btnColor[4] = {};   // 色阶四段
 int  g_hover = -1;
 
 std::wstring ModeName(int m) {
@@ -107,6 +109,12 @@ void Layout() {
         f.decimal = (i == 7);   // 速度阈值用小数 cm/s
         g_fields.push_back(f);
     }
+    // 色阶四段按钮（光标热力图区块最后一行）
+    {
+        const int segW = ctlW / 4;
+        for (int i = 0; i < 4; ++i)
+            g_btnColor[i] = {ctlX + segW * i, S(924), ctlX + segW * (i + 1), S(924) + rowH};
+    }
     // 所有控件按钮统一大小（176x26）并左对齐到 ctlX
     const int btnW = S(176), btnH = S(26);
     g_btnDevice = {ctlX, S(218), ctlX + btnW, S(218) + btnH};
@@ -118,7 +126,7 @@ void Layout() {
     g_btnOpenDir = {ctlX, S(668), ctlX + btnW, S(668) + btnH};
     g_btnRebuild = {ctlX, S(736), ctlX + btnW, S(736) + btnH};
     // 开机启动左右拉通，与上方分隔线同宽
-    g_btnAutostart = {pad, S(968), g_W - pad, S(968) + S(30)};
+    g_btnAutostart = {pad, S(1002), g_W - pad, S(1002) + S(30)};
     g_btnSave = {g_W - pad - S(212), g_H - pad - S(34), g_W - pad - S(112), g_H - pad};
     g_btnCancel = {g_W - pad - S(100), g_btnSave.top, g_W - pad, g_btnSave.bottom};
     (void)labelX;
@@ -288,10 +296,26 @@ void PaintAll(HDC dc) {
         DrawHint(dc, rightX, g_fields[5].rc.top + S(3), L"光点半径");
         DrawHint(dc, rightX, g_fields[6].rc.top + S(3), L"光点柔和度");
         DrawHint(dc, rightX, g_fields[7].rc.top + S(3), L"单位: cm/s");
+
+        // 色阶四段：线性 平方根 幂律 对数（越靠右压缩越强）
+        DrawLabel(dc, S(26), S(926), L"显示方式");
+        static const wchar_t* kNames[4] = {L"线性", L"平方根", L"幂律", L"对数"};
+        for (int i = 0; i < 4; ++i) {
+            const RECT& r = g_btnColor[i];
+            const bool sel = (i == g_colorMode);
+            const bool hov = (g_hover == 12 + i);
+            COLORREF fill = sel ? theme::Hot : theme::Bg;
+            if (hov) fill = theme::Mix(fill, sel ? theme::OnFill(theme::Hot) : theme::Text, 0.14);
+            FillRectC(dc, r, fill);
+            FrameRectC(dc, r, sel ? theme::OnFill(theme::Hot) : theme::Border, 1);
+            DrawTextC(dc, kNames[i], r, g_fonts.tiny, sel ? theme::OnFill(theme::Hot) : theme::Text,
+                      DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        }
+        DrawHint(dc, rightX, S(929), L"越靠右压缩越强");
     }
 
     // ---- 启动与运行 ----
-    Section(dc, S(940), L"启动与运行");
+    Section(dc, S(974), L"启动与运行");
     {
         // 开机启动是“状态开关”而不是重要动作：底色保持主题色，用高光色描边/文字表示已开启
         const bool on = app::AutostartEnabled();
@@ -301,15 +325,15 @@ void PaintAll(HDC dc) {
         DrawTextC(dc, on ? L"开机启动：已开启" : L"开机启动：未开启", r, g_fonts.body,
                   on ? theme::Hot : theme::Text);
     }
-    DrawSmall(dc, S(26), S(1010), L"以任务计划 " APP_TASK_NAME L" 在登录时以最高权限启动，不会弹出 UAC");
+    DrawSmall(dc, S(26), S(1044), L"以任务计划 " APP_TASK_NAME L" 在登录时以最高权限启动，不会弹出 UAC");
 
     // ---- 状态 ----
     auto st = input::Status();
     std::wstring hooks = st.hooksOK ? L"钩子正常" : L"钩子异常，需重启程序";
     std::wstring raw = st.rawActive ? (L"Raw Input 正常：" + devices::LastActiveName())
                                      : L"Raw Input 暂无数据 请晃晃设备";
-    DrawSmall(dc, S(26), S(1036), L"状态 · " + hooks + L" · " + raw, theme::TextDim);
-    DrawSmall(dc, S(26), S(1056), L"鼠标 " + std::to_wstring(devices::CountMouse()) + L" 个 数位板 " +
+    DrawSmall(dc, S(26), S(1070), L"状态 · " + hooks + L" · " + raw, theme::TextDim);
+    DrawSmall(dc, S(26), S(1090), L"鼠标 " + std::to_wstring(devices::CountMouse()) + L" 个 数位板 " +
               std::to_wstring(devices::CountTablet()) + L" 个", theme::TextFaint);
 
     DrawButton(dc, g_btnSave, L"保存", true, g_hover == 6);
@@ -328,6 +352,8 @@ int HitTest(POINT pt) {
     if (PtInRect(&g_btnTablet, pt)) return 9;
     if (PtInRect(&g_btnOther, pt)) return 10;
     if (PtInRect(&g_btnAppearance, pt)) return 11;
+    for (int i = 0; i < 4; ++i)
+        if (PtInRect(&g_btnColor[i], pt)) return 12 + i;
     return -1;
 }
 
@@ -340,6 +366,7 @@ void ApplyAndClose() {
     g_cfg.cursorRange = ReadField(5);
     g_cfg.cursorHardness = ReadField(6);
     g_cfg.cursorSpeed = ReadField(7);
+    g_cfg.cursorColorMode = g_colorMode;
     g_cfg.deviceMode = g_deviceMode;
     g_cfg.tabletMap = g_mapOptions.empty() ? 0 : g_mapOptions[g_mapSel].second;
     SaveSettings();
@@ -363,7 +390,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             g_dpi = DpiOf(hwnd);
             g_s = g_dpi / 96.0;
             g_W = S(600);
-            g_H = S(1120);
+            g_H = S(1154);
             RECT rc = {0, 0, g_W, g_H};
             AdjustWindowRectExForDpi(&rc, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, 0, g_dpi);
             SetWindowPos(hwnd, HWND_TOP, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
@@ -371,6 +398,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             CreateFonts(g_fonts, g_dpi);
             g_editBrush = CreateSolidBrush(theme::PanelBg);   // 输入框填充 = 低光色
             g_deviceMode = g_cfg.deviceMode;
+            g_colorMode = g_cfg.cursorColorMode;
             BuildMapOptions();
             Layout();
             CreateEdits(hwnd);
@@ -408,6 +436,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         case WM_LBUTTONUP: {
             POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            {
+                const int hit = HitTest(pt);
+                if (hit >= 12 && hit <= 15) {
+                    g_colorMode = hit - 12;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
+            }
             switch (HitTest(pt)) {
                 case 1:
                     g_deviceMode = (g_deviceMode + 1) % 3;

@@ -22,9 +22,10 @@ struct Settings {
     int    themeBorder  = 0x6f7899;   // 边框色
 int    themeText    = 0xcdd2e6;   // 字体色
     // 光标热力图
-    int    cursorRange = 16;      // 影响范围（px），1~64
+    int    cursorRange = 10;      // 影响范围（px），1~256
     int    cursorHardness = 0;    // 影响硬度 0~100（%）
-    int    cursorSpeed = 100;     // 移动速度阈值（cm/s ×100），默认 1.0 cm/s
+    int    cursorSpeed = 50;      // 移动速度阈值（cm/s ×100），默认 0.5 cm/s
+    int    cursorColorMode = 1;   // 色阶 0 线性 1 平方根 2 幂律 3 对数，默认 1 平方根
 };
 
 extern Settings g_cfg;
