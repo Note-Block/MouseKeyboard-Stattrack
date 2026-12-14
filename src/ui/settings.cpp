@@ -54,6 +54,14 @@ RECT g_btnDevice = {}, g_btnMap = {}, g_btnAutostart = {}, g_btnSave = {}, g_btn
 RECT g_btnRules = {};
 RECT g_btnColor[4] = {};   // 色阶四段
 int  g_hover = -1;
+int  g_scrollY = 0;      // 内容纵向滚动偏移
+int  g_contentH = 0;     // 内容总高度
+int  g_barH = 0;         // 底部按钮栏高度
+int  g_winW0 = 0;        // 窗口初始宽度（宽度锁定）
+bool g_scrollDrag = false;
+int  g_dragY = 0;
+int  g_dragScroll = 0;
+const DWORD kSetStyle = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME;
 
 std::wstring ModeName(int m) {
     switch (m) {
@@ -85,6 +93,11 @@ void BuildMapOptions() {
 }
 
 void Layout() {
+    // 重建字段时保留已经创建的输入框句柄，否则布局一变输入框就脱离管理
+    std::vector<HWND> oldEdits;
+    oldEdits.reserve(g_fields.size());
+    for (auto& f : g_fields) oldEdits.push_back(f.edit);
+
     const int pad = S(26);
     const int labelX = pad;
     const int ctlX = pad + S(196);
@@ -111,6 +124,8 @@ void Layout() {
         f.decimal = (i == 7);   // 速度阈值用小数 cm/s
         g_fields.push_back(f);
     }
+    for (size_t i = 0; i < g_fields.size() && i < oldEdits.size(); ++i)
+        g_fields[i].edit = oldEdits[i];
     // 色阶四段按钮（光标热力图区块最后一行）
     {
         const int segW = ctlW / 4;
@@ -130,8 +145,11 @@ void Layout() {
     // 开机启动左右拉通，与上方分隔线同宽
     g_btnRules = {ctlX, S(958), ctlX + btnW, S(958) + btnH};
     g_btnAutostart = {pad, S(1036), g_W - pad, S(1036) + S(30)};
-    g_btnSave = {g_W - pad - S(212), g_H - pad - S(34), g_W - pad - S(112), g_H - pad};
-    g_btnCancel = {g_W - pad - S(100), g_btnSave.top, g_W - pad, g_btnSave.bottom};
+    // 保存取消固定在底部栏内（不随内容滚动）
+    const int barTop = g_H - g_barH;
+    const int btnTop = barTop + (g_barH - S(34)) / 2;
+    g_btnSave = {g_W - pad - S(212), btnTop, g_W - pad - S(112), btnTop + S(34)};
+    g_btnCancel = {g_W - pad - S(100), btnTop, g_W - pad, btnTop + S(34)};
     (void)labelX;
 }
 
@@ -150,6 +168,38 @@ void CreateEdits(HWND parent) {
             else swprintf_s(buf, L"%d", f.value);
             SetWindowTextW(f.edit, buf);
         }
+    }
+}
+
+int  ViewH() { return std::max(0, g_H - g_barH); }
+
+RECT ScrollTrack() {
+    return {g_W - S(10), 0, g_W - S(2), ViewH()};
+}
+
+RECT ScrollThumb() {
+    const RECT tr = ScrollTrack();
+    const int viewH = tr.bottom - tr.top;
+    if (g_contentH <= viewH || viewH <= 0) return RECT{0, 0, 0, 0};
+    const int maxScroll = g_contentH - viewH;
+    int th = (int)((long long)viewH * viewH / g_contentH);
+    th = std::clamp(th, S(24), viewH);
+    const int ty = tr.top + (viewH - th) * g_scrollY / std::max(1, maxScroll);
+    return {tr.left, ty, tr.right, ty + th};
+}
+
+void UpdateScroll() {
+    const int viewH = std::max(1, g_H - g_barH);
+    const int maxScroll = std::max(0, g_contentH - viewH);
+    g_scrollY = std::clamp(g_scrollY, 0, maxScroll);
+    for (auto& f : g_fields) {
+        if (!f.edit) continue;
+        const int y = f.rc.top - g_scrollY;
+        const int h = f.rc.bottom - f.rc.top;
+        SetWindowPos(f.edit, nullptr, f.rc.left, y, f.rc.right - f.rc.left, h,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        // 只有完整落在可视区内才显示，避免输入框画到底部按钮栏上面
+        ShowWindow(f.edit, (y >= 0 && y + h <= viewH) ? SW_SHOW : SW_HIDE);
     }
 }
 
@@ -201,8 +251,6 @@ void Section(HDC dc, int y, const std::wstring& title) {
 }
 
 void PaintAll(HDC dc) {
-    FillRectC(dc, {0, 0, g_W, g_H}, theme::Bg);
-
     RECT tr = {S(26), S(14), g_W - S(26), S(50)};
     DrawTextLeft(dc, L"设置", tr, g_fonts.title, theme::Text);
     DrawSmall(dc, S(26), S(48), L"MouseKeyboard-Stattrack v" APP_VERSION, theme::TextFaint);
@@ -342,18 +390,19 @@ void PaintAll(HDC dc) {
     DrawSmall(dc, S(26), S(1124), L"鼠标 " + std::to_wstring(devices::CountMouse()) + L" 个 数位板 " +
               std::to_wstring(devices::CountTablet()) + L" 个", theme::TextFaint);
 
-    DrawButton(dc, g_btnSave, L"保存", true, g_hover == 6);
-    DrawButton(dc, g_btnCancel, L"取消", false, g_hover == 7);
 }
 
 int HitTest(POINT pt) {
+    if (PtInRect(&g_btnSave, pt)) return 6;
+    if (PtInRect(&g_btnCancel, pt)) return 7;
+    if (pt.y >= g_H - g_barH) return -1;   // 底部栏区域只响应保存取消
+    POINT q = {pt.x, pt.y + g_scrollY};
+    pt = q;
     if (PtInRect(&g_btnDevice, pt)) return 1;
     if (PtInRect(&g_btnMap, pt)) return 2;
     if (PtInRect(&g_btnOpenDir, pt)) return 3;
     if (PtInRect(&g_btnRebuild, pt)) return 4;
     if (PtInRect(&g_btnAutostart, pt)) return 5;
-    if (PtInRect(&g_btnSave, pt)) return 6;
-    if (PtInRect(&g_btnCancel, pt)) return 7;
     if (PtInRect(&g_btnMouse, pt)) return 8;
     if (PtInRect(&g_btnTablet, pt)) return 9;
     if (PtInRect(&g_btnOther, pt)) return 10;
@@ -386,6 +435,7 @@ void ApplyAndClose() {
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE: {
+            g_hwnd = hwnd;
             BOOL dark = TRUE;
             DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
             COLORREF bcolor = theme::Primary;
@@ -397,10 +447,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             g_dpi = DpiOf(hwnd);
             g_s = g_dpi / 96.0;
             g_W = S(600);
-            g_H = S(1188);
+            g_contentH = S(1188);
+            g_barH = S(56);
+            g_H = S(1000);   // 默认窗口高度，内容超出部分靠滚动
+            g_scrollY = 0;
             RECT rc = {0, 0, g_W, g_H};
-            AdjustWindowRectExForDpi(&rc, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, 0, g_dpi);
-            SetWindowPos(hwnd, HWND_TOP, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
+            AdjustWindowRectExForDpi(&rc, kSetStyle, FALSE, 0, g_dpi);
+            g_winW0 = rc.right - rc.left;
+            SetWindowPos(hwnd, HWND_TOP, 0, 0, g_winW0, rc.bottom - rc.top,
                          SWP_NOMOVE | SWP_NOACTIVATE);
             CreateFonts(g_fonts, g_dpi);
             g_editBrush = CreateSolidBrush(theme::PanelBg);   // 输入框填充 = 低光色
@@ -409,6 +463,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             BuildMapOptions();
             Layout();
             CreateEdits(hwnd);
+            UpdateScroll();
             return 0;
         }
         case WM_ERASEBKGND:
@@ -418,11 +473,55 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             HDC dc = BeginPaint(hwnd, &ps);
             BackBuffer bb;
             if (bb.Begin(hwnd)) {
+                FillRectC(bb.dc, {0, 0, bb.w, bb.h}, theme::Bg);
+                const int viewH = std::max(0, g_H - g_barH);
+                SaveDC(bb.dc);
+                IntersectClipRect(bb.dc, 0, 0, bb.w, viewH);
+                SetViewportOrgEx(bb.dc, 0, -g_scrollY, nullptr);
                 PaintAll(bb.dc);
+                SetViewportOrgEx(bb.dc, 0, 0, nullptr);
+                RestoreDC(bb.dc, -1);
+                // 自绘滚动条：滑块用高光色
+                if (g_contentH > viewH && viewH > 0) {
+                    const RECT tr = ScrollTrack();
+                    const RECT th = ScrollThumb();
+                    FillRectC(bb.dc, tr, theme::Mix(theme::Bg, theme::Border, 0.22));
+                    FillRectC(bb.dc, th, theme::Hot);
+                }
+                // 底部按钮栏（不随内容滚动）
+                FillRectC(bb.dc, {0, viewH, bb.w, bb.h}, theme::Bg);
+                HLineC(bb.dc, S(26), g_W - S(26), viewH,
+                       theme::Mix(theme::Bg, theme::Border, 0.35));
+                DrawButton(bb.dc, g_btnSave, L"保存", true, g_hover == 6);
+                DrawButton(bb.dc, g_btnCancel, L"取消", false, g_hover == 7);
                 BitBlt(dc, 0, 0, bb.w, bb.h, bb.dc, 0, 0, SRCCOPY);
                 bb.End();
             }
             EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_SIZE: {
+            g_W = LOWORD(lParam);
+            g_H = HIWORD(lParam);
+            Layout();
+            UpdateScroll();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        case WM_MOUSEWHEEL: {
+            const int notches = GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA;
+            g_scrollY -= notches * S(48);
+            UpdateScroll();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        case WM_GETMINMAXINFO: {
+            MINMAXINFO* mmi = (MINMAXINFO*)lParam;
+            if (g_winW0 > 0) {
+                mmi->ptMinTrackSize.x = g_winW0;
+                mmi->ptMaxTrackSize.x = g_winW0;
+            }
+            mmi->ptMinTrackSize.y = S(260);
             return 0;
         }
         case WM_CTLCOLOREDIT: {
@@ -433,6 +532,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         case WM_MOUSEMOVE: {
             POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            if (g_scrollDrag) {
+                const RECT tr = ScrollTrack();
+                const RECT th = ScrollThumb();
+                const int viewH = tr.bottom - tr.top;
+                const int maxScroll = std::max(0, g_contentH - viewH);
+                const int travel = std::max(1, viewH - (int)(th.bottom - th.top));
+                g_scrollY = g_dragScroll + (pt.y - g_dragY) * maxScroll / travel;
+                UpdateScroll();
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
             int h = HitTest(pt);
             if (h != g_hover) {
                 g_hover = h;
@@ -441,7 +551,31 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             SetCursor(LoadCursorW(nullptr, h >= 0 ? IDC_HAND : IDC_ARROW));
             return 0;
         }
+        case WM_LBUTTONDOWN: {
+            POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            const RECT tr = ScrollTrack();
+            if (g_contentH > ViewH() && PtInRect(&tr, pt)) {
+                const RECT th = ScrollThumb();
+                if (PtInRect(&th, pt)) {
+                    g_scrollDrag = true;
+                    g_dragY = pt.y;
+                    g_dragScroll = g_scrollY;
+                    SetCapture(hwnd);
+                } else {
+                    // 点轨道：翻页
+                    g_scrollY += (pt.y < th.top) ? -ViewH() : ViewH();
+                    UpdateScroll();
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+                return 0;
+            }
+            return 0;
+        }
         case WM_LBUTTONUP: {
+            if (g_scrollDrag) {
+                g_scrollDrag = false;
+                ReleaseCapture();
+            }
             POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             {
                 const int hit = HitTest(pt);
@@ -548,9 +682,9 @@ void Open(HWND owner) {
         return;
     }
     g_owner = owner;
-    g_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, APP_CLASS_SET, L"设置",
-                             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT,
-                             S(600), S(990), owner, nullptr, GetModuleHandleW(nullptr), nullptr);
+    g_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, APP_CLASS_SET, L"设置", kSetStyle,
+                             CW_USEDEFAULT, CW_USEDEFAULT, S(600), S(1000), owner, nullptr,
+                             GetModuleHandleW(nullptr), nullptr);
     if (!g_hwnd) return;
 
     RECT orc = {}, wr = {};
@@ -566,7 +700,11 @@ void Open(HWND owner) {
                         std::max<int>((int)mi.rcWork.left + 8, (int)mi.rcWork.right - w - 8));
     y = std::clamp<int>(y, (int)mi.rcWork.top + 8,
                         std::max<int>((int)mi.rcWork.top + 8, (int)mi.rcWork.bottom - h - 8));
+    // 高度不超过屏幕工作区，超出部分靠滚动
+    const int maxH = (int)(mi.rcWork.bottom - mi.rcWork.top) - 40;
+    if (h > maxH) h = maxH;
     SetWindowPos(g_hwnd, HWND_TOP, x, y, w, h, SWP_NOACTIVATE);
+    UpdateScroll();
     ShowWindow(g_hwnd, SW_SHOW);
     SetForegroundWindow(g_hwnd);
     EnableWindow(owner, FALSE);
