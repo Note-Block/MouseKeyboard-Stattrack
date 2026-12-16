@@ -599,6 +599,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 TickHold();
             }
             return 0;
+        case WM_APP_CURSOR_READY:
+            if (IsWindowVisible(hwnd)) InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
         case WM_KEYDOWN: {
             if (lParam & (1u << 30)) return 0; // 系统自动重复交给自己的加速逻辑
             switch (wParam) {

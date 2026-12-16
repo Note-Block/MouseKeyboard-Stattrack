@@ -3,12 +3,19 @@
 #include "core/config.h"
 #include "core/util.h"
 
+#include <atomic>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
+#include <mutex>
+#include <set>
+#include <thread>
 
 // ---------------------------------------------------------------------------
 //  光标热力图数据文件（data\光标\YYYY\MM\YYYYMMDD.dat，总计 data\光标\total.dat）
 //    头部 40 字节：
 //      [0]  magic "MKCH"   [4] version=1   [8] cellPx=4   [12] dayKey(0=总计)
+//      兼容读取 version=2 / cellPx=2 的网格（2×2 合并回 4px）
 //      [16] originX, originY（记录空间原点：主显示器左上角，物理像素）
 //      [24] gridW, gridH   [32] reserved[2]
 //    [40..] 点击网格 RLE、移动网格 RLE（varint：runLen, value 交替）
@@ -49,6 +56,20 @@ uint32_t g_todayKey = 0;
 uint64_t g_stamp = 0;
 uint64_t g_lastSave = 0;
 bool     g_inited = false;
+
+// ---------------------------------------------------------------- 历史日异步加载
+// 翻页时不在 UI 线程读盘：GetView 没命中就发起后台读取并立刻返回 false，
+// 读完后通过 WM_APP_CURSOR_READY 通知界面重绘。读不出来的日期直接放弃，
+// 不影响翻页，也不会反复重试。
+std::atomic<HWND> g_notifyHwnd{nullptr};
+std::mutex g_loadMx;
+std::condition_variable g_loadCv;
+std::deque<uint32_t> g_loadQueue;
+std::set<uint32_t> g_loadPending;   // 排队或正在读的日期
+std::set<uint32_t> g_loadFailed;    // 读失败的日期
+std::map<uint32_t, Space> g_loadReady;   // 后台已读好、等 UI 线程取走
+bool g_loadStop = false;
+std::thread g_loadThread;
 
 // ---------------------------------------------------------------- 基础工具
 int FloorDiv(int a, int b) {
@@ -268,23 +289,111 @@ bool WriteSpace(const std::wstring& path, uint32_t dayKey, const Space& s) {
     return true;
 }
 
+// 后台线程主体（定义在 ReadSpace 之后）
+void LoaderLoop();
+
 bool ReadSpace(const std::wstring& path, Space& s) {
     std::vector<uint8_t> buf;
     if (!ReadAllBytes(path, buf) || buf.size() < kHeaderSize) return false;
     Header h = {};
     memcpy(&h, buf.data(), sizeof(h));
     if (memcmp(h.magic, MAGIC, 4) != 0) return false;
-    if (h.version != FILE_VERSION || h.cellPx != (uint32_t)kCellPx) return false;
+    // version 1 = 4px 网格（当前写入格式）；version 2 = 2px 网格（试验版本，只读）
+    if (h.version == FILE_VERSION) {
+        if (h.cellPx != (uint32_t)kCellPx) return false;
+    } else if (h.version == 2) {
+        if (h.cellPx != 2) return false;
+    } else {
+        return false;
+    }
     if (h.gridW == 0 || h.gridH == 0) return false;
     size_t cells = (size_t)h.gridW * h.gridH;
     if (cells > kMaxCells) return false;
+    size_t pos = kHeaderSize;
+    std::vector<uint32_t> rawClick, rawMove;
+    if (!UnpackGrid(buf, pos, rawClick, cells)) return false;
+    if (!UnpackGrid(buf, pos, rawMove, cells)) return false;
+
     s.originX = h.originX;
     s.originY = h.originY;
-    s.w = (int)h.gridW;
-    s.h = (int)h.gridH;
-    size_t pos = kHeaderSize;
-    if (!UnpackGrid(buf, pos, s.click, cells)) return false;
-    if (!UnpackGrid(buf, pos, s.move, cells)) return false;
+    if (h.cellPx == (uint32_t)kCellPx) {
+        s.w = (int)h.gridW;
+        s.h = (int)h.gridH;
+        s.click = std::move(rawClick);
+        s.move = std::move(rawMove);
+        return true;
+    }
+    // 2px 网格：按 2×2 合并到 4px，总计数不变
+    const int ox = FloorDiv(h.originX, kCellPx) * kCellPx;
+    const int oy = FloorDiv(h.originY, kCellPx) * kCellPx;
+    const int nw = FloorDiv(h.originX + (int)h.gridW * 2 - 1 - ox, kCellPx) + 1;
+    const int nh = FloorDiv(h.originY + (int)h.gridH * 2 - 1 - oy, kCellPx) + 1;
+    if (nw <= 0 || nh <= 0 || (size_t)nw * nh > kMaxCells) return false;
+    s.originX = ox;
+    s.originY = oy;
+    s.w = nw;
+    s.h = nh;
+    s.click.assign((size_t)nw * nh, 0);
+    s.move.assign((size_t)nw * nh, 0);
+    auto downsample = [&](const std::vector<uint32_t>& src, std::vector<uint32_t>& dst) {
+        for (int y = 0; y < (int)h.gridH; ++y) {
+            const int ny = FloorDiv(h.originY + y * 2 - oy, kCellPx);
+            for (int x = 0; x < (int)h.gridW; ++x) {
+                const uint32_t c = src[(size_t)y * h.gridW + x];
+                if (!c) continue;
+                const int nx = FloorDiv(h.originX + x * 2 - ox, kCellPx);
+                dst[(size_t)ny * nw + nx] += c;
+            }
+        }
+    };
+    downsample(rawClick, s.click);
+    downsample(rawMove, s.move);
+    return true;
+}
+
+// ---------------------------------------------------------------- 后台加载
+void LoaderLoop() {
+    for (;;) {
+        uint32_t day = 0;
+        {
+            std::unique_lock<std::mutex> lk(g_loadMx);
+            g_loadCv.wait(lk, [] { return g_loadStop || !g_loadQueue.empty(); });
+            if (g_loadStop) return;
+            day = g_loadQueue.front();
+            g_loadQueue.pop_front();
+        }
+        Space sp;
+        const bool ok = ReadSpace(DayPath(day), sp);
+        {
+            std::lock_guard<std::mutex> lk(g_loadMx);
+            g_loadPending.erase(day);
+            if (ok) g_loadReady[day] = std::move(sp);
+            else g_loadFailed.insert(day);
+        }
+        if (ok) {
+            if (HWND h = g_notifyHwnd.load()) PostMessageW(h, WM_APP_CURSOR_READY, 0, 0);
+        }
+    }
+}
+
+void RequestLoad(uint32_t dayKey) {
+    std::lock_guard<std::mutex> lk(g_loadMx);
+    if (g_loadFailed.count(dayKey) || g_loadPending.count(dayKey) || g_loadReady.count(dayKey))
+        return;
+    // 快速翻页时只保留最新请求，避免积压
+    for (uint32_t k : g_loadQueue) g_loadPending.erase(k);
+    g_loadQueue.clear();
+    g_loadPending.insert(dayKey);
+    g_loadQueue.push_back(dayKey);
+    g_loadCv.notify_one();
+}
+
+bool TakeReady(uint32_t dayKey, Space& out) {
+    std::lock_guard<std::mutex> lk(g_loadMx);
+    auto it = g_loadReady.find(dayKey);
+    if (it == g_loadReady.end()) return false;
+    out = std::move(it->second);
+    g_loadReady.erase(it);
     return true;
 }
 
@@ -398,18 +507,41 @@ void Rollover(uint32_t next) {
 } // namespace
 
 // ---------------------------------------------------------------- 对外接口
+// 读不出来的已有文件先留一份 .bak，避免后续保存把原始数据覆盖掉
+void PreserveUnreadable(const std::wstring& path) {
+    const DWORD attr = GetFileAttributesW(path.c_str());
+    if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY)) return;
+    const std::wstring bak = path + L".bak";
+    if (GetFileAttributesW(bak.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (CopyFileW(path.c_str(), bak.c_str(), TRUE))
+            LogLine(L"cursor store: 保留无法读取的文件 %ls", bak.c_str());
+    }
+}
+
 bool Init() {
     EnsureDirectoryDeep(CursorDir());
     const RECT uni = UnionOfMonitors();
     g_todayKey = DayKeyNow(g_cfg.dayStartHour);
 
-    if (!ReadSpace(DayPath(g_todayKey), g_today)) g_today = MakeInitialSpace();
+    if (!ReadSpace(DayPath(g_todayKey), g_today)) {
+        PreserveUnreadable(DayPath(g_todayKey));
+        g_today = MakeInitialSpace();
+    }
     CoverRect(g_today, uni);
     g_total = MakeInitialSpace();
     CoverRect(g_total, uni);
 
     RebuildTotalFromDays();
     g_cache.clear();
+    {
+        std::lock_guard<std::mutex> lk(g_loadMx);
+        g_loadStop = false;
+        g_loadQueue.clear();
+        g_loadPending.clear();
+        g_loadFailed.clear();
+        g_loadReady.clear();
+    }
+    g_loadThread = std::thread(LoaderLoop);
     g_inited = true;
     g_lastSave = NowMs();
     LogLine(L"cursor store init: today=%u clicks=%llu moves=%llu grid=%dx%d cell=%d origin=(%d,%d)",
@@ -422,6 +554,18 @@ bool Init() {
 void Shutdown() {
     if (!g_inited) return;
     SaveAll();
+    {
+        std::lock_guard<std::mutex> lk(g_loadMx);
+        g_loadStop = true;
+    }
+    g_loadCv.notify_all();
+    if (g_loadThread.joinable()) g_loadThread.join();
+    {
+        std::lock_guard<std::mutex> lk(g_loadMx);
+        g_loadReady.clear();
+        g_loadPending.clear();
+        g_loadQueue.clear();
+    }
     g_inited = false;
     g_today = Space{};
     g_total = Space{};
@@ -472,13 +616,18 @@ bool GetView(uint32_t dayKey, GridView& out) {
     auto it = g_cache.find(dayKey);
     if (it == g_cache.end()) {
         Space s;
-        if (!ReadSpace(DayPath(dayKey), s)) return false;
+        if (!TakeReady(dayKey, s)) {
+            RequestLoad(dayKey);   // 后台读取，本次先返回无数据
+            return false;
+        }
         if (g_cache.size() >= kCacheLimit) g_cache.clear();
         it = g_cache.emplace(dayKey, std::move(s)).first;
     }
     FillView(it->second, out);
     return out.valid;
 }
+
+void SetNotifyWindow(HWND hwnd) { g_notifyHwnd.store(hwnd); }
 
 void MaxOf(const GridView& v, uint32_t& maxClick, uint32_t& maxMove) {
     maxClick = 0;

@@ -382,6 +382,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
     devices::SetNotifyWindow(g_main);
 
     if (!ui::Create(inst)) return 1;
+    cursorstore::SetNotifyWindow(ui::Window());
 
     if (!input::Install()) LogLine(L"输入钩子安装失败");
 
