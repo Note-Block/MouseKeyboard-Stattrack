@@ -77,8 +77,13 @@ const Cache* HeatBitmap(const Params& p) {
         return nullptr;
     }
     const uint64_t stamp = cursorstore::DataStamp();
-    // 在「格分辨率」上用软圆笔逐个盖印，最后双线性上采样到 kRes 倍画布
-    constexpr int kRes = 2;
+    // 位图分辨率：目标是 1 位图像素 = 1 物理像素（放大不糊），
+    // 位图内存不超过约 256MB 时用满，超出则逐级降低倍率
+    int kRes = std::max(1, v.cellPx);
+    {
+        const long long budget = 256LL * 1024 * 1024;
+        while (kRes > 1 && (long long)v.w * v.h * kRes * kRes * 4 > budget) --kRes;
+    }
     const int rCells = std::max(1, p.range / v.cellPx);
     if (g_cache.dc && g_cache.dayKey == p.dayKey && g_cache.move == p.move &&
         g_cache.range == p.range && g_cache.hardness == p.hardness && g_cache.stamp == stamp &&
@@ -91,6 +96,38 @@ const Cache* HeatBitmap(const Params& p) {
     const size_t cells = (size_t)v.w * v.h;
 
     const double hard = std::clamp(p.hardness, 0, 100) / 100.0;
+
+    // 色阶压缩作用在「计数」上（笔刷之前），这样笔刷的柔和衰减只由笔刷核决定，
+    // 不会被色阶曲线影响。p.mode: 0 线性 1 平方根 2 幂律 3 对数 4 自动 5 双对数
+    double gamma = 1.0;
+    if (p.mode == 4) {
+        // 自动：按当前视图非零格子的分布选指数，让中位数落在约 0.2 亮度
+        std::vector<uint32_t> vals;
+        vals.reserve(cells / 4);
+        for (size_t i = 0; i < cells; ++i)
+            if (grid[i]) vals.push_back(grid[i]);
+        if (!vals.empty()) {
+            const size_t mid = vals.size() / 2;
+            std::nth_element(vals.begin(), vals.begin() + mid, vals.end());
+            const double p50 = (double)vals[mid];
+            uint32_t mx = 0;
+            for (uint32_t x : vals) if (x > mx) mx = x;
+            if (p50 > 0.0 && mx > 1) {
+                gamma = std::log(0.2) / std::log(p50 / (double)mx);
+                gamma = std::clamp(gamma, 0.05, 1.0);
+            }
+        }
+    }
+    auto compress = [&](double c) -> double {
+        switch (p.mode) {
+            case 1: return std::sqrt(c);
+            case 2: return std::pow(c, 0.25);
+            case 3: return std::log(1.0 + c);
+            case 4: return std::pow(c, gamma);
+            case 5: return std::log(1.0 + std::log(1.0 + c));
+            default: return c;
+        }
+    };
 
     // 画笔权重表：直径 2r+1，圆外为 0
     const int kD = 2 * rCells + 1;
@@ -116,7 +153,7 @@ const Cache* HeatBitmap(const Params& p) {
                 double* drow = &final[(size_t)y * v.w];
                 for (int x = x0; x <= x1; ++x) {
                     const double wv = wrow[x - gx];
-                    if (wv > 0.0) drow[x] += (double)c * wv;
+                    if (wv > 0.0) drow[x] += compress((double)c) * wv;
                 }
             }
         }
@@ -150,18 +187,12 @@ const Cache* HeatBitmap(const Params& p) {
     const int bgR = GetRValue(bg), bgG = GetGValue(bg), bgB = GetBValue(bg);
     const uint32_t bgPx = 0xFF000000u | ((uint32_t)bgR << 16) | ((uint32_t)bgG << 8) | (uint32_t)bgB;
     const double eps = maxV * 1e-4;
-    // 曲线在截断点的取值：先把底部抬到背景色，避免阈值处出现硬边
-    double curveEps = 0.0;
-    if (maxV > 0) {
-        const double ue = std::clamp(eps / maxV, 0.0, 1.0);
-        switch (p.mode) {
-            case 1: curveEps = std::sqrt(ue); break;
-            case 2: curveEps = std::pow(ue, 0.25); break;
-            case 3: curveEps = std::log(1.0 + eps) / std::log(1.0 + maxV); break;
-            default: curveEps = ue; break;
-        }
-    }
-    const double invCurve = 1.0 / std::max(1e-9, 1.0 - curveEps);
+
+    // 色带查表：全屏分辨率下逐像素算渐变色太贵，先做 1024 级 LUT
+    constexpr int kLutN = 1024;
+    std::vector<COLORREF> lut(kLutN);
+    for (int i = 0; i < kLutN; ++i)
+        lut[i] = theme::HeatAt(1.0 - (double)i / (double)(kLutN - 1));
     const double inv = 1.0 / (double)kRes;
     for (int by = 0; by < bh; ++by) {
         const double fy = std::clamp((by + 0.5) * inv - 0.5, 0.0, (double)(v.h - 1));
@@ -181,15 +212,8 @@ const Cache* HeatBitmap(const Params& p) {
                 out[bx] = bgPx;
                 continue;
             }
-            double t;
-            if (p.mode == 3) {
-                t = std::log(1.0 + d) / std::log(1.0 + maxV);   // 对数
-            } else {
-                const double u = std::clamp(d / maxV, 0.0, 1.0);
-                t = (p.mode == 1) ? std::sqrt(u) : (p.mode == 2) ? std::pow(u, 0.25) : u;
-            }
-            t = std::clamp((t - curveEps) * invCurve, 0.0, 1.0);
-            COLORREF c = theme::HeatAt(1.0 - t);
+            const double t = std::clamp(d / maxV, 0.0, 1.0);
+            COLORREF c = lut[(int)(t * (double)(kLutN - 1) + 0.5)];
             out[bx] = 0xFF000000u | ((uint32_t)GetRValue(c) << 16) | ((uint32_t)GetGValue(c) << 8) |
                       (uint32_t)GetBValue(c);
         }

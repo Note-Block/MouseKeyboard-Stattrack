@@ -37,4 +37,7 @@ uint32_t TodayKey();
 // 数据版本号：每次落点/换日 +1，渲染用它做缓存失效
 uint64_t DataStamp();
 
+// 历史日后台加载完成后通知的窗口（界面收到信号后重绘）
+void SetNotifyWindow(HWND hwnd);
+
 } // namespace cursorstore

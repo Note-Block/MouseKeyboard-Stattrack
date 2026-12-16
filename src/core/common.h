@@ -54,6 +54,7 @@
 #define WM_APP_ROLLOVER     (WM_APP + 3)
 #define WM_APP_INPUT_STATE  (WM_APP + 4)
 #define WM_APP_DEV_CHANGE   (WM_APP + 5)   // 设备热插拔：交给主线程做枚举
+#define WM_APP_CURSOR_READY (WM_APP + 6)
 
 // 键盘扫描码槽位数：scancode(0x00-0xFF) | extended(0x100)
 static constexpr int KEY_SLOTS = 512;
