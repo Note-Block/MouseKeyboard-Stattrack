@@ -364,7 +364,7 @@ void PaintAll(HDC dc) {
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
         DrawLabel(dc, S(26), S(960), L"特殊程序");
-        DrawButton(dc, g_btnRules, L"添加/删除程序", false, g_hover == 16);
+        DrawButton(dc, g_btnRules, L"添加/删除程序", false, g_hover == 18);
         DrawHint(dc, rightX, S(963), L"详细更改程序记录");
     }
 
@@ -407,7 +407,7 @@ int HitTest(POINT pt) {
     if (PtInRect(&g_btnTablet, pt)) return 9;
     if (PtInRect(&g_btnOther, pt)) return 10;
     if (PtInRect(&g_btnAppearance, pt)) return 11;
-    if (PtInRect(&g_btnRules, pt)) return 16;
+    if (PtInRect(&g_btnRules, pt)) return 18;
     for (int i = 0; i < 6; ++i)
         if (PtInRect(&g_btnColor[i], pt)) return 12 + i;
     return -1;
@@ -615,7 +615,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     devpicker::Open(hwnd, devpicker::Mode::All);
                     InvalidateRect(hwnd, nullptr, FALSE);
                     return 0;
-                case 16:
+                case 18:
                     rulesui::Open(g_hwnd);
                     return 0;
                 case 11:
