@@ -993,6 +993,9 @@ void Repaint() {
 
 void Relayout() {
     if (!g_hwnd) return;
+    g_hoverMod = -1;
+    g_hoverPart = kPartNone;
+    g_dragMod = -1;
     ComputeGeom(g_hwnd);
     ApplyWindowSize(g_hwnd);
     InvalidateRect(g_hwnd, nullptr, FALSE);
