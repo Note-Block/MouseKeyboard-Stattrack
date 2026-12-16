@@ -24,6 +24,7 @@ struct Module {
     // 运行时状态（不保存）
     double zoom = 1.0;
     double offx = 0.0, offy = 0.0;
+    bool   lock = true;           // 编辑器中锁定宽高比
 };
 
 struct Box { double left = 0, top = 0, right = 0, bottom = 0; };
@@ -39,6 +40,6 @@ const wchar_t* VariantName(int type, int variant);
 int  DefaultVariant(int type);
 bool RectOf(const Module& m, Box& out);
 Box  ContentBox();                               // 所有元素包围盒 + 外边距
-bool AnyOverlap();
+bool AnyOverlap(const std::vector<Module>& items);
 
 } // namespace panelayout

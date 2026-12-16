@@ -195,10 +195,10 @@ Box ContentBox() {
     return b;
 }
 
-bool AnyOverlap() {
+bool AnyOverlap(const std::vector<Module>& items) {
     std::vector<Box> rects;
-    rects.reserve(g_items.size());
-    for (const Module& m : g_items) {
+    rects.reserve(items.size());
+    for (const Module& m : items) {
         Box r;
         if (RectOf(m, r)) rects.push_back(r);
     }
