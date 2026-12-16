@@ -56,7 +56,7 @@ void LoadSettings() {
     g_cfg.cursorHardness = std::clamp(IniGetInt(f, L"cursorheat", L"hardness", 0), 0, 100);
     g_cfg.cursorSpeed = IniGetInt(f, L"cursorheat", L"speed", 50);
     if (g_cfg.cursorSpeed < 1) g_cfg.cursorSpeed = 1;
-    g_cfg.cursorColorMode = std::clamp(IniGetInt(f, L"cursorheat", L"color", 1), 0, 3);
+    g_cfg.cursorColorMode = std::clamp(IniGetInt(f, L"cursorheat", L"color", 4), 0, 5);
     g_cfg.winX = IniGetInt(f, L"window", L"x", INT_MIN);
     g_cfg.winScale = IniGetInt(f, L"window", L"scale", 80);
     if (g_cfg.winScale < 50) g_cfg.winScale = 50;

@@ -25,7 +25,7 @@ int    themeText    = 0xcdd2e6;   // 字体色
     int    cursorRange = 10;      // 影响范围（px），1~256
     int    cursorHardness = 0;    // 影响硬度 0~100（%）
     int    cursorSpeed = 50;      // 移动速度阈值（cm/s ×100），默认 0.5 cm/s
-    int    cursorColorMode = 1;   // 色阶 0 线性 1 平方根 2 幂律 3 对数，默认 1 平方根
+    int    cursorColorMode = 4;   // 色阶 0 线性 1 平方根 2 幂律 3 对数 4 自动 5 双对数
 };
 
 extern Settings g_cfg;

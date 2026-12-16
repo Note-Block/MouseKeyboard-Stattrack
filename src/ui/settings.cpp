@@ -46,13 +46,14 @@ std::vector<Field> g_fields;
 std::vector<std::pair<std::wstring, int>> g_mapOptions;
 int    g_mapSel = 0;
 int    g_deviceMode = 0;
-int    g_colorMode = 2;   // 色阶：0 线性 1 平方根 2 幂律 3 对数
+int    g_colorMode = 4;   // 色阶：0 线性 1 平方根 2 幂律 3 对数 4 自动 5 双对数
 
 RECT g_btnDevice = {}, g_btnMap = {}, g_btnAutostart = {}, g_btnSave = {}, g_btnCancel = {},
      g_btnMouse = {}, g_btnTablet = {}, g_btnOther = {}, g_btnAppearance = {},
      g_btnOpenDir = {}, g_btnRebuild = {};
 RECT g_btnRules = {};
-RECT g_btnColor[4] = {};   // 色阶四段
+RECT g_btnColor[6] = {};   // 色阶六段
+static const int kColorVal[6] = {4, 0, 1, 2, 3, 5};   // 按钮顺序 → 存储值
 int  g_hover = -1;
 int  g_scrollY = 0;      // 内容纵向滚动偏移
 int  g_contentH = 0;     // 内容总高度
@@ -126,10 +127,10 @@ void Layout() {
     }
     for (size_t i = 0; i < g_fields.size() && i < oldEdits.size(); ++i)
         g_fields[i].edit = oldEdits[i];
-    // 色阶四段按钮（光标热力图区块最后一行）
+    // 色阶六段按钮（自动 + 五种手动）
     {
-        const int segW = ctlW / 4;
-        for (int i = 0; i < 4; ++i)
+        const int segW = (g_W - pad - ctlX) / 6;
+        for (int i = 0; i < 6; ++i)
             g_btnColor[i] = {ctlX + segW * i, S(924), ctlX + segW * (i + 1), S(924) + rowH};
     }
     // 所有控件按钮统一大小（176x26）并左对齐到 ctlX
@@ -348,12 +349,12 @@ void PaintAll(HDC dc) {
         DrawHint(dc, rightX, g_fields[6].rc.top + S(3), L"光点柔和度");
         DrawHint(dc, rightX, g_fields[7].rc.top + S(3), L"单位: cm/s");
 
-        // 色阶四段：线性 平方根 幂律 对数（越靠右压缩越强）
+        // 色阶六段：自动 线性 平方根 幂律 对数 双对数
         DrawLabel(dc, S(26), S(926), L"显示方式");
-        static const wchar_t* kNames[4] = {L"线性", L"平方根", L"幂律", L"对数"};
-        for (int i = 0; i < 4; ++i) {
+        static const wchar_t* kNames[6] = {L"自动", L"线性", L"平方根", L"幂律", L"对数", L"双对数"};
+        for (int i = 0; i < 6; ++i) {
             const RECT& r = g_btnColor[i];
-            const bool sel = (i == g_colorMode);
+            const bool sel = (kColorVal[i] == g_colorMode);
             const bool hov = (g_hover == 12 + i);
             COLORREF fill = sel ? theme::Hot : theme::Bg;
             if (hov) fill = theme::Mix(fill, sel ? theme::OnFill(theme::Hot) : theme::Text, 0.14);
@@ -362,7 +363,6 @@ void PaintAll(HDC dc) {
             DrawTextC(dc, kNames[i], r, g_fonts.tiny, sel ? theme::OnFill(theme::Hot) : theme::Text,
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
-        DrawHint(dc, rightX, S(929), L"越靠右压缩越强");
         DrawLabel(dc, S(26), S(960), L"特殊程序");
         DrawButton(dc, g_btnRules, L"添加/删除程序", false, g_hover == 16);
         DrawHint(dc, rightX, S(963), L"详细更改程序记录");
@@ -408,7 +408,7 @@ int HitTest(POINT pt) {
     if (PtInRect(&g_btnOther, pt)) return 10;
     if (PtInRect(&g_btnAppearance, pt)) return 11;
     if (PtInRect(&g_btnRules, pt)) return 16;
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 6; ++i)
         if (PtInRect(&g_btnColor[i], pt)) return 12 + i;
     return -1;
 }
@@ -579,8 +579,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             {
                 const int hit = HitTest(pt);
-                if (hit >= 12 && hit <= 15) {
-                    g_colorMode = hit - 12;
+                if (hit >= 12 && hit <= 17) {
+                    g_colorMode = kColorVal[hit - 12];
                     InvalidateRect(hwnd, nullptr, FALSE);
                     return 0;
                 }
