@@ -1,0 +1,216 @@
+#include "ui/panelayout.h"
+
+#include "core/util.h"
+#include "ui/layout.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace panelayout {
+namespace {
+
+// 与主窗口默认外观一致的 100% 逻辑尺寸
+constexpr double kKey = 64.0;
+constexpr double kKeyGap = 8.0;
+constexpr double kPanelH = 120.0;
+constexpr double kGap = 12.0;
+constexpr double kDateW = 232.0;
+
+std::vector<Module> g_items;
+
+double BaseKeyboardW() { return kbl::Cols * kKey + (kbl::Cols - 1) * kKeyGap; }
+double BaseKeyboardH() { return kbl::Rows * kKey + (kbl::Rows - 1) * kKeyGap; }
+double BaseMouseH() { return kPanelH + kGap + BaseKeyboardH(); }
+double BaseMouseW() { return std::round(BaseMouseH() * 16.0 / 9.0); }
+
+} // namespace
+
+void BaseSize(int type, double& w, double& h) {
+    switch (type) {
+        case kKeyboard:
+            w = BaseKeyboardW();
+            h = BaseKeyboardH();
+            break;
+        case kMouse:
+            w = BaseMouseW();
+            h = BaseMouseH();
+            break;
+        default:
+            w = BaseKeyboardW();
+            h = kPanelH;
+            break;
+    }
+}
+
+std::vector<Module>& Items() { return g_items; }
+
+std::vector<Module> DefaultLayout() {
+    std::vector<Module> v;
+    const double kbW = BaseKeyboardW();
+    const double kbH = BaseKeyboardH();
+    const double mouseW = BaseMouseW();
+    const double mouseH = BaseMouseH();
+    const double contentW = 2 * kMargin + kbW + kGap + mouseW;
+    const double contentH = 2 * kMargin + kPanelH + kGap + kbH;
+    const double cx = contentW / 2.0;
+    const double cy = contentH / 2.0;
+
+    Module data;
+    data.type = kData;
+    data.variant = 0;
+    data.x = kMargin - cx;
+    data.y = kMargin - cy;
+
+    Module kb;
+    kb.type = kKeyboard;
+    kb.variant = kKbWithToggle;
+    kb.x = kMargin - cx;
+    kb.y = kMargin + kPanelH + kGap - cy;
+
+    Module mouse;
+    mouse.type = kMouse;
+    mouse.variant = kMouseSwitch;
+    mouse.x = kMargin + kbW + kGap - cx;
+    mouse.y = kMargin - cy;
+    mouse.sx = 1.0;
+    mouse.sy = 1.0;
+
+    v.push_back(data);
+    v.push_back(kb);
+    v.push_back(mouse);
+    return v;
+}
+
+void Load() {
+    const std::wstring file = GetSettingsPath();
+    const int n = IniGetInt(file, L"layout", L"count", -1);
+    if (n <= 0) {
+        g_items = DefaultLayout();
+        return;
+    }
+    std::vector<Module> list;
+    const int count = std::min(n, 64);
+    for (int i = 0; i < count; ++i) {
+        wchar_t sec[32];
+        swprintf_s(sec, L"layout%d", i);
+        Module m;
+        m.type = IniGetInt(file, sec, L"type", 0);
+        if (m.type < 0 || m.type >= kTypeCount) continue;
+        const int vc = VariantCount(m.type);
+        m.variant = vc > 0 ? std::clamp(IniGetInt(file, sec, L"variant", 0), 0, vc - 1) : 0;
+        m.x = IniGetInt(file, sec, L"x", 0) / 100.0;
+        m.y = IniGetInt(file, sec, L"y", 0) / 100.0;
+        m.sx = std::clamp(IniGetInt(file, sec, L"sx", 1000) / 1000.0, kMinScale, kMaxScale);
+        if (m.type == kKeyboard) {
+            m.sy = m.sx;
+        } else {
+            m.sy = std::clamp(IniGetInt(file, sec, L"sy", 1000) / 1000.0, kMinScale, kMaxScale);
+        }
+        list.push_back(m);
+    }
+    g_items = list.empty() ? DefaultLayout() : list;
+}
+
+void Save() {
+    const std::wstring file = GetSettingsPath();
+    IniSetInt(file, L"layout", L"count", (int)g_items.size());
+    for (size_t i = 0; i < g_items.size(); ++i) {
+        const Module& m = g_items[i];
+        wchar_t sec[32];
+        swprintf_s(sec, L"layout%d", (int)i);
+        IniSetInt(file, sec, L"type", m.type);
+        IniSetInt(file, sec, L"variant", m.variant);
+        IniSetInt(file, sec, L"x", (int)lround(m.x * 100.0));
+        IniSetInt(file, sec, L"y", (int)lround(m.y * 100.0));
+        IniSetInt(file, sec, L"sx", (int)lround(m.sx * 1000.0));
+        IniSetInt(file, sec, L"sy", (int)lround(m.sy * 1000.0));
+    }
+}
+
+const wchar_t* TypeName(int type) {
+    switch (type) {
+        case kKeyboard: return L"键盘热力图";
+        case kMouse: return L"鼠标热力图";
+        default: return L"按键数据";
+    }
+}
+
+int VariantCount(int type) {
+    if (type == kKeyboard) return 2;
+    if (type == kMouse) return 3;
+    return 0;
+}
+
+int DefaultVariant(int type) {
+    (void)type;
+    return 0;
+}
+
+const wchar_t* VariantName(int type, int variant) {
+    if (type == kKeyboard) return variant == kKbPlain ? L"键盘热力图" : L"键盘热力图：鼠标切换";
+    if (type == kMouse) {
+        switch (variant) {
+            case kMouseMove: return L"鼠标热力图：移动";
+            case kMouseClick: return L"鼠标热力图：点击";
+            default: return L"鼠标热力图：切换";
+        }
+    }
+    return L"按键数据";
+}
+
+bool RectOf(const Module& m, Box& out) {
+    double bw = 0, bh = 0;
+    BaseSize(m.type, bw, bh);
+    const double w = bw * m.sx;
+    const double h = bh * m.sy;
+    if (w <= 0 || h <= 0) return false;
+    out.left = m.x;
+    out.top = m.y;
+    out.right = m.x + w;
+    out.bottom = m.y + h;
+    return true;
+}
+
+Box ContentBox() {
+    Box b;
+    bool any = false;
+    for (const Module& m : g_items) {
+        Box r;
+        if (!RectOf(m, r)) continue;
+        if (!any) {
+            b = r;
+            any = true;
+        } else {
+            b.left = std::min(b.left, r.left);
+            b.top = std::min(b.top, r.top);
+            b.right = std::max(b.right, r.right);
+            b.bottom = std::max(b.bottom, r.bottom);
+        }
+    }
+    if (!any) return Box{-kMargin, -kMargin, kMargin, kMargin};
+    b.left -= kMargin;
+    b.top -= kMargin;
+    b.right += kMargin;
+    b.bottom += kMargin;
+    return b;
+}
+
+bool AnyOverlap() {
+    std::vector<Box> rects;
+    rects.reserve(g_items.size());
+    for (const Module& m : g_items) {
+        Box r;
+        if (RectOf(m, r)) rects.push_back(r);
+    }
+    for (size_t i = 0; i < rects.size(); ++i) {
+        for (size_t j = i + 1; j < rects.size(); ++j) {
+            const Box& a = rects[i];
+            const Box& b = rects[j];
+            if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)
+                return true;
+        }
+    }
+    return false;
+}
+
+} // namespace panelayout

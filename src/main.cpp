@@ -18,6 +18,7 @@
 #include "store/cursor.h"
 #include "ui/theme.h"
 #include "ui/ui.h"
+#include "ui/panelayout.h"
 #include "core/util.h"
 
 
@@ -352,6 +353,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
     g_msgTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
 
     LoadSettings();
+    panelayout::Load();
     theme::SetPalette(PaletteFromSettings());
     theme::LoadHeatGradient();
     devices::Init();
