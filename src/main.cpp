@@ -202,14 +202,13 @@ void RefreshIcons() {
     }
     g_iconBig = big;
     g_iconSmall = small;
-    if (HWND w = ui::Window()) {
-        SendMessageW(w, WM_SETICON, ICON_BIG, (LPARAM)big);
-        SendMessageW(w, WM_SETICON, ICON_SMALL, (LPARAM)small);
-    }
-    if (g_main) {
-        SendMessageW(g_main, WM_SETICON, ICON_BIG, (LPARAM)big);
-        SendMessageW(g_main, WM_SETICON, ICON_SMALL, (LPARAM)small);
-    }
+    // 本进程所有窗口的标题栏图标一起更新
+    EnumWindows([](HWND h, LPARAM) -> BOOL {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        if (pid == GetCurrentProcessId()) appicon::ApplyToWindow(h);
+        return TRUE;
+    }, 0);
     TrayRefreshIcon();
     ui::RefreshFrameTheme();   // 标题栏/边框颜色也要立刻跟上
 }

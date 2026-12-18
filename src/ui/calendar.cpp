@@ -4,6 +4,7 @@
 #include "core/config.h"
 #include "store/store.h"
 #include "ui/theme.h"
+#include "ui/appicon.h"
 #include "ui/ui.h"
 #include "core/util.h"
 
@@ -1461,6 +1462,7 @@ void Open(HWND owner, uint32_t dayKey) {
                                  GetModuleHandleW(nullptr), nullptr);
     }
     if (!g_hwnd) return;
+    appicon::ApplyToWindow(g_hwnd);
     g_dpi = DpiOf(g_hwnd);
     g_s = g_dpi / 96.0;
     CreateFonts(g_fonts, g_dpi);

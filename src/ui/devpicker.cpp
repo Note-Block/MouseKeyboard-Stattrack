@@ -2,6 +2,7 @@
 
 #include "input/devices.h"
 #include "ui/theme.h"
+#include "ui/appicon.h"
 #include "core/util.h"
 
 #include <dwmapi.h>
@@ -352,6 +353,7 @@ void Open(HWND owner, Mode mode) {
                              kWinStyle, 0, 0, 620, 520, owner, nullptr,
                              GetModuleHandleW(nullptr), nullptr);
     if (!g_hwnd) return;
+    appicon::ApplyToWindow(g_hwnd);
     Reload();
     ShowWindow(g_hwnd, SW_SHOW);
     SetForegroundWindow(g_hwnd);

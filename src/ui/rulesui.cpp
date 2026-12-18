@@ -3,6 +3,7 @@
 #include "core/rules.h"
 #include "core/util.h"
 #include "ui/theme.h"
+#include "ui/appicon.h"
 
 #include <commdlg.h>
 #include <dwmapi.h>
@@ -475,6 +476,7 @@ void Open(HWND owner) {
                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT,
                              S(900), S(600), owner, nullptr, g_inst, nullptr);
     if (!g_hwnd) return;
+    appicon::ApplyToWindow(g_hwnd);
     RECT orc = {}, wr = {};
     GetWindowRect(owner, &orc);
     GetWindowRect(g_hwnd, &wr);

@@ -2,6 +2,7 @@
 
 #include "app/app.h"
 #include "ui/theme.h"
+#include "ui/appicon.h"
 #include "core/util.h"
 
 #include <dwmapi.h>
@@ -693,6 +694,7 @@ void Open(HWND owner) {
                              kWinStyle, 0, 0, 780, 470, owner, nullptr,
                              GetModuleHandleW(nullptr), nullptr);
     if (!g_hwnd) return;
+    appicon::ApplyToWindow(g_hwnd);
     Layout();
     g_hexEdit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_UPPERCASE,
                                 S(78), S(212), S(104), S(26), g_hwnd, (HMENU)300,

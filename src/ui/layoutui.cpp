@@ -3,6 +3,7 @@
 #include "ui/panelayout.h"
 #include "ui/ui.h"
 #include "ui/theme.h"
+#include "ui/appicon.h"
 #include "ui/cursorheat.h"
 #include "core/util.h"
 
@@ -1237,6 +1238,14 @@ LRESULT CALLBACK PresetWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
             g_pScroll = 0;
             g_pSel = PresetCount() > 0 ? 0 : -1;
             g_pBrush = CreateSolidBrush(theme::Bg);
+            BOOL dark = TRUE;
+            DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
+            COLORREF bc = theme::Primary;
+            DwmSetWindowAttribute(hwnd, 34, &bc, sizeof(bc));
+            COLORREF capc = theme::Bg;
+            DwmSetWindowAttribute(hwnd, 35, &capc, sizeof(capc));
+            COLORREF txtc = theme::Text;
+            DwmSetWindowAttribute(hwnd, 36, &txtc, sizeof(txtc));
             RECT rc = {0, 0, S(360), S(330)};
             const DWORD style = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE);
             const DWORD ex = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
@@ -1354,6 +1363,7 @@ void OpenPresets() {
     g_ph = CreateWindowExW(0, kPresetClass, L"布局预设", style, x, y, w, h, g_hwnd,
                            nullptr, g_inst, nullptr);
     if (!g_ph) return;
+    appicon::ApplyToWindow(g_ph);
     EnableWindow(g_hwnd, FALSE);
     ShowWindow(g_ph, SW_SHOW);
     SetForegroundWindow(g_ph);
@@ -1389,6 +1399,7 @@ void Open(HWND owner) {
                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT,
                              S(1180), S(760), owner, nullptr, g_inst, nullptr);
     if (!g_hwnd) return;
+    appicon::ApplyToWindow(g_hwnd);
     RECT orc = {}, wr = {};
     GetWindowRect(owner, &orc);
     GetWindowRect(g_hwnd, &wr);

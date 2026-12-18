@@ -4,6 +4,7 @@
 #include "core/config.h"
 #include "ui/heatgrad.h"
 #include "ui/theme.h"
+#include "ui/appicon.h"
 #include "ui/ui.h"
 #include "core/util.h"
 
@@ -580,6 +581,7 @@ void Open(HWND owner) {
                              kWinStyle, 0, 0, 680, 384, owner, nullptr,
                              GetModuleHandleW(nullptr), nullptr);
     if (!g_hwnd) return;
+    appicon::ApplyToWindow(g_hwnd);
     Layout();
     CreateEdits();
     EnableWindow(owner, FALSE);
