@@ -30,6 +30,12 @@ struct Module {
 
 struct Box { double left = 0, top = 0, right = 0, bottom = 0; };
 
+// 布局预设：命名保存的一套布局
+struct Preset {
+    std::wstring name;
+    std::vector<Module> items;
+};
+
 void BaseSize(int type, double& w, double& h);   // 100% 时的逻辑尺寸
 std::vector<Module>& Items();
 std::vector<Module> DefaultLayout();
@@ -43,5 +49,10 @@ bool RectOf(const Module& m, Box& out);
 bool FrameOf(const Module& m, Box& out);        // 含 5px 隐形外框
 Box  ContentBox();                               // 所有元素包围盒 + 外边距
 bool AnyOverlap(const std::vector<Module>& items);
+
+std::vector<Preset>& Presets();
+std::vector<Preset> DefaultPresets();   // 默认布局、双鼠标
+void LoadPresets();
+void SavePresets();
 
 } // namespace panelayout

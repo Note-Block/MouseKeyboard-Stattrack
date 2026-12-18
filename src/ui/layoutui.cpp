@@ -44,7 +44,8 @@ double g_scale = 1.0;
 double g_ox = 0.0, g_oy = 0.0;
 
 RECT g_listRect = {}, g_canvasRect = {}, g_setRect = {};
-RECT g_btnReset = {}, g_btnSave = {};
+RECT g_btnSave = {};
+RECT g_btnPreset = {};
 std::vector<RECT> g_typeRects;
 
 int S(int v) { return (int)lround(v * g_s); }
@@ -61,7 +62,7 @@ RECT ViewRect(const panelayout::Module& m) {
 }
 
 // ---------------------------------------------------------------- 命中与命中码
-enum EKind { kNone = 0, kList = 1, kReset = 2, kSave = 3, kVariant = 4, kLock = 5, kModule = 6, kHandle = 7 };
+enum EKind { kNone = 0, kList = 1, kSave = 3, kVariant = 4, kLock = 5, kModule = 6, kHandle = 7, kPreset = 8 };
 struct EHit {
     int kind = kNone;
     int idx = 0;
@@ -82,6 +83,9 @@ panelayout::Module g_ghost;
 bool g_overList = false;
 bool g_guideX = false, g_guideY = false;
 double g_guideXv = 0.0, g_guideYv = 0.0;
+
+HWND g_ph = nullptr;   // 布局预设窗口
+void OpenPresets();
 
 // ---------------------------------------------------------------- 预览位图缓存
 // 布局编辑器重绘很频繁，缓存每个元素在当前像素尺寸下的结果，避免每次重绘都
@@ -430,8 +434,8 @@ void LayoutWindow() {
         g_typeRects.push_back({g_listRect.left + S(8), y, g_listRect.right - S(8), y + itemH});
         y += itemH + S(8);
     }
-    g_btnReset = {g_listRect.left + S(8), g_H - S(14) - S(34), g_listRect.right - S(8), g_H - S(14)};
     g_btnSave = {g_setRect.left + S(8), g_H - S(14) - S(34), g_setRect.right - S(8), g_H - S(14)};
+    g_btnPreset = {S(205), S(10), S(205) + S(180), S(10) + S(30)};
 }
 
 void HandleRects(const RECT& r, RECT out[4]) {
@@ -444,7 +448,7 @@ void HandleRects(const RECT& r, RECT out[4]) {
 }
 
 EHit HitTest(POINT pt) {
-    if (PtInRect(&g_btnReset, pt)) return {kReset, 0};
+    if (PtInRect(&g_btnPreset, pt)) return {kPreset, 0};
     if (PtInRect(&g_btnSave, pt)) return {kSave, 0};
     for (int i = 0; i < (int)g_typeRects.size(); ++i)
         if (PtInRect(&g_typeRects[i], pt)) return {kList, i};
@@ -669,7 +673,7 @@ void PaintAll(HDC dc) {
     PaintCanvas(dc);
     PaintSettings(dc);
 
-    DrawButton(dc, g_btnReset, L"恢复默认布局", false, g_hover.kind == kReset);
+    DrawButton(dc, g_btnPreset, L"布局预设", false, g_hover.kind == kPreset);
     DrawButton(dc, g_btnSave, L"保存", true, g_hover.kind == kSave);
 }
 
@@ -919,12 +923,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             SetFocus(hwnd);
             POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             const EHit h = HitTest(pt);
-            if (h.kind == kReset) {
-                g_work = panelayout::DefaultLayout();
-                g_sel = -1;
-                FitView();
-                SyncEdits();
-                InvalidateRect(hwnd, nullptr, FALSE);
+            if (h.kind == kPreset) {
+                OpenPresets();
                 return 0;
             }
             if (h.kind == kSave) {
@@ -1053,6 +1053,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             DestroyWindow(g_hwnd);
             return 0;
         case WM_DESTROY:
+            if (g_ph) DestroyWindow(g_ph);
             ClearDragPreview();
             ClearPreviews();
             cursorheat::SetFrozen(false);
@@ -1071,6 +1072,293 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+
+// ---------------------------------------------------------------- 布局预设窗口
+constexpr const wchar_t* kPresetClass = L"MKStat_Preset";
+
+struct PresetGeom {
+    RECT list = {0, 0, 0, 0}, name = {0, 0, 0, 0}, newBtn = {0, 0, 0, 0};
+    RECT useBtn = {0, 0, 0, 0}, saveBtn = {0, 0, 0, 0}, delBtn = {0, 0, 0, 0}, closeBtn = {0, 0, 0, 0};
+    int rowH = 0;
+    int visibleRows = 0;
+};
+
+PresetGeom PresetLayout() {
+    PresetGeom g;
+    const int W = S(360), H = S(330);
+    g.rowH = S(30);
+    g.list = RECT{S(12), S(12), W - S(12), H - S(108)};
+    g.visibleRows = std::max(1, (int)(g.list.bottom - g.list.top - 2) / g.rowH);
+    g.name = RECT{S(12), H - S(98), W - S(12) - S(84), H - S(98) + S(26)};
+    g.newBtn = RECT{W - S(12) - S(76), H - S(98), W - S(12), H - S(98) + S(26)};
+    const int by = H - S(54), bh = S(32);
+    const int bw = (W - S(24) - 3 * S(8)) / 4;
+    int x = S(12);
+    g.useBtn = RECT{x, by, x + bw, by + bh};
+    x += bw + S(8);
+    g.saveBtn = RECT{x, by, x + bw, by + bh};
+    x += bw + S(8);
+    g.delBtn = RECT{x, by, x + bw, by + bh};
+    x += bw + S(8);
+    g.closeBtn = RECT{x, by, x + bw, by + bh};
+    return g;
+}
+
+int g_pSel = -1;
+int g_pScroll = 0;
+HWND g_pEdit = nullptr;
+HBRUSH g_pBrush = nullptr;
+EHit g_pHover;
+
+int PresetCount() { return (int)panelayout::Presets().size(); }
+
+std::wstring TrimName(const std::wstring& s) {
+    const size_t a = s.find_first_not_of(L" \t\r\n");
+    if (a == std::wstring::npos) return L"";
+    const size_t b = s.find_last_not_of(L" \t\r\n");
+    return s.substr(a, b - a + 1);
+}
+
+void PresetEnsureVisible() {
+    const PresetGeom pg = PresetLayout();
+    if (g_pSel < 0) return;
+    if (g_pSel < g_pScroll) g_pScroll = g_pSel;
+    if (g_pSel >= g_pScroll + pg.visibleRows) g_pScroll = g_pSel - pg.visibleRows + 1;
+    g_pScroll = std::max(0, g_pScroll);
+}
+
+void PresetNew() {
+    if (!g_pEdit) return;
+    wchar_t buf[64] = {};
+    GetWindowTextW(g_pEdit, buf, 64);
+    const std::wstring name = TrimName(buf);
+    if (name.empty()) {
+        MessageBoxW(g_ph, L"请输入预设名称", L"布局预设", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    for (const auto& p : panelayout::Presets()) {
+        if (p.name == name) {
+            MessageBoxW(g_ph, L"名称已存在", L"布局预设", MB_OK | MB_ICONWARNING);
+            return;
+        }
+    }
+    panelayout::Presets().push_back(panelayout::Preset{name, g_work});
+    panelayout::SavePresets();
+    g_pSel = PresetCount() - 1;
+    PresetEnsureVisible();
+    SetWindowTextW(g_pEdit, L"新预设");
+    InvalidateRect(g_ph, nullptr, FALSE);
+}
+
+void PresetUse() {
+    if (g_pSel < 0 || g_pSel >= PresetCount()) return;
+    g_work = panelayout::Presets()[g_pSel].items;
+    g_sel = -1;
+    FitView();
+    SyncEdits();
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+    DestroyWindow(g_ph);
+}
+
+void PresetOverwrite() {
+    if (g_pSel < 0 || g_pSel >= PresetCount()) return;
+    auto& p = panelayout::Presets()[g_pSel];
+    const std::wstring msg = L"用当前布局覆盖预设「" + p.name + L"」？";
+    if (MessageBoxW(g_ph, msg.c_str(), L"布局预设", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    p.items = g_work;
+    panelayout::SavePresets();
+}
+
+void PresetDelete() {
+    if (g_pSel < 0 || g_pSel >= PresetCount()) return;
+    const std::wstring name = panelayout::Presets()[g_pSel].name;
+    const std::wstring msg = L"删除预设「" + name + L"」？";
+    if (MessageBoxW(g_ph, msg.c_str(), L"布局预设", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    panelayout::Presets().erase(panelayout::Presets().begin() + g_pSel);
+    panelayout::SavePresets();
+    if (g_pSel >= PresetCount()) g_pSel = PresetCount() - 1;
+    PresetEnsureVisible();
+    InvalidateRect(g_ph, nullptr, FALSE);
+}
+
+void PaintPresets(HDC dc) {
+    FillRectC(dc, {0, 0, S(360), S(330)}, theme::Primary);
+    const PresetGeom pg = PresetLayout();
+    FillRectC(dc, pg.list, theme::Bg);
+    FrameRectC(dc, pg.list, theme::Border, 1);
+    const int n = PresetCount();
+    for (int i = 0; i < pg.visibleRows; ++i) {
+        const int idx = g_pScroll + i;
+        if (idx >= n) break;
+        RECT r = {pg.list.left + 1, pg.list.top + 1 + i * pg.rowH, pg.list.right - 1,
+                  pg.list.top + 1 + (i + 1) * pg.rowH};
+        const bool sel = (idx == g_pSel);
+        const bool hov = (g_pHover.kind == 1 && g_pHover.idx == idx);
+        const COLORREF fill =
+            sel ? theme::Hot : (hov ? theme::Mix(theme::Bg, theme::Text, 0.08) : theme::Bg);
+        FillRectC(dc, r, fill);
+        RECT tr = {r.left + S(8), r.top, r.right - S(8), r.bottom};
+        DrawTextLeft(dc, panelayout::Presets()[idx].name, tr, g_fonts.body,
+                     sel ? theme::OnFill(theme::Hot) : theme::Text);
+    }
+    if (n == 0) DrawTextC(dc, L"无预设", pg.list, g_fonts.body, theme::TextFaint);
+    {
+        RECT fr = pg.name;
+        InflateRect(&fr, 1, 1);
+        FrameRectC(dc, fr, theme::Border, 1);
+    }
+    DrawButton(dc, pg.newBtn, L"新建", false, g_pHover.kind == 2);
+    DrawButton(dc, pg.useBtn, L"使用", true, g_pHover.kind == 3);
+    DrawButton(dc, pg.saveBtn, L"保存当前", false, g_pHover.kind == 4);
+    DrawButton(dc, pg.delBtn, L"清除", false, g_pHover.kind == 5);
+    DrawButton(dc, pg.closeBtn, L"关闭", false, g_pHover.kind == 6);
+}
+
+EHit PresetHit(POINT pt) {
+    const PresetGeom pg = PresetLayout();
+    if (PtInRect(&pg.newBtn, pt)) return {2, 0};
+    if (PtInRect(&pg.useBtn, pt)) return {3, 0};
+    if (PtInRect(&pg.saveBtn, pt)) return {4, 0};
+    if (PtInRect(&pg.delBtn, pt)) return {5, 0};
+    if (PtInRect(&pg.closeBtn, pt)) return {6, 0};
+    if (PtInRect(&pg.list, pt)) {
+        const int i = (pt.y - (pg.list.top + 1)) / pg.rowH;
+        const int idx = g_pScroll + i;
+        if (idx >= 0 && idx < PresetCount()) return {1, idx};
+    }
+    return {};
+}
+
+LRESULT CALLBACK PresetWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+        case WM_CREATE: {
+            g_ph = hwnd;
+            g_pHover = EHit{};
+            g_pScroll = 0;
+            g_pSel = PresetCount() > 0 ? 0 : -1;
+            g_pBrush = CreateSolidBrush(theme::Bg);
+            RECT rc = {0, 0, S(360), S(330)};
+            const DWORD style = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE);
+            const DWORD ex = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            AdjustWindowRectExForDpi(&rc, style, FALSE, ex, g_dpi);
+            SetWindowPos(hwnd, HWND_TOP, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
+                         SWP_NOMOVE | SWP_NOACTIVATE);
+            const PresetGeom pg = PresetLayout();
+            g_pEdit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                      pg.name.left, pg.name.top, pg.name.right - pg.name.left,
+                                      pg.name.bottom - pg.name.top, hwnd, (HMENU)(INT_PTR)2001,
+                                      g_inst, nullptr);
+            if (g_pEdit) {
+                SendMessageW(g_pEdit, WM_SETFONT, (WPARAM)g_fonts.body, TRUE);
+                SetWindowTextW(g_pEdit, L"新预设");
+                SetFocus(g_pEdit);
+            }
+            return 0;
+        }
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC dc = BeginPaint(hwnd, &ps);
+            BackBuffer bb;
+            if (bb.Begin(hwnd)) {
+                PaintPresets(bb.dc);
+                BitBlt(dc, 0, 0, bb.w, bb.h, bb.dc, 0, 0, SRCCOPY);
+                bb.End();
+            }
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_CTLCOLOREDIT: {
+            HDC dc = (HDC)wParam;
+            SetBkColor(dc, theme::Bg);
+            SetTextColor(dc, theme::Text);
+            return (LRESULT)g_pBrush;
+        }
+        case WM_MOUSEMOVE: {
+            POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            const EHit h = PresetHit(pt);
+            if (h.kind != g_pHover.kind || h.idx != g_pHover.idx) {
+                g_pHover = h;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            SetCursor(LoadCursorW(nullptr, h.kind ? IDC_HAND : IDC_ARROW));
+            return 0;
+        }
+        case WM_LBUTTONDOWN: {
+            POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            const EHit h = PresetHit(pt);
+            switch (h.kind) {
+                case 1:
+                    g_pSel = h.idx;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                case 2: PresetNew(); return 0;
+                case 3: PresetUse(); return 0;
+                case 4: PresetOverwrite(); return 0;
+                case 5: PresetDelete(); return 0;
+                case 6: DestroyWindow(hwnd); return 0;
+                default: break;
+            }
+            return 0;
+        }
+        case WM_MOUSEWHEEL: {
+            const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+            const PresetGeom pg = PresetLayout();
+            const int maxScroll = std::max(0, PresetCount() - pg.visibleRows);
+            g_pScroll = std::clamp(g_pScroll + (delta > 0 ? -1 : 1), 0, maxScroll);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        case WM_KEYDOWN:
+            if (wParam == VK_ESCAPE) {
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            break;
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_DESTROY:
+            if (g_pBrush) {
+                DeleteObject(g_pBrush);
+                g_pBrush = nullptr;
+            }
+            g_pEdit = nullptr;
+            g_ph = nullptr;
+            if (g_hwnd) {
+                EnableWindow(g_hwnd, TRUE);
+                InvalidateRect(g_hwnd, nullptr, FALSE);
+            }
+            return 0;
+        default:
+            break;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+void OpenPresets() {
+    if (g_ph) {
+        SetForegroundWindow(g_ph);
+        return;
+    }
+    panelayout::LoadPresets();
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
+    RECT rc = {0, 0, S(360), S(330)};
+    AdjustWindowRectExForDpi(&rc, style, FALSE, 0, g_dpi);
+    RECT er = {};
+    if (g_hwnd) GetWindowRect(g_hwnd, &er);
+    const int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    const int x = er.left + ((er.right - er.left) - w) / 2;
+    const int y = er.top + ((er.bottom - er.top) - h) / 2;
+    g_ph = CreateWindowExW(WS_EX_TOOLWINDOW, kPresetClass, L"布局预设", style, x, y, w, h, g_hwnd,
+                           nullptr, g_inst, nullptr);
+    if (!g_ph) return;
+    EnableWindow(g_hwnd, FALSE);
+    ShowWindow(g_ph, SW_SHOW);
+    SetForegroundWindow(g_ph);
+}
+
 } // namespace
 
 void RegisterClass(HINSTANCE inst) {
@@ -1082,6 +1370,13 @@ void RegisterClass(HINSTANCE inst) {
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr;
     RegisterClassExW(&wc);
+    WNDCLASSEXW wc2 = {sizeof(wc2)};
+    wc2.lpfnWndProc = PresetWndProc;
+    wc2.hInstance = inst;
+    wc2.lpszClassName = kPresetClass;
+    wc2.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc2.hbrBackground = nullptr;
+    RegisterClassExW(&wc2);
 }
 
 void Open(HWND owner) {
