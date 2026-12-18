@@ -1351,7 +1351,7 @@ void OpenPresets() {
     const int w = rc.right - rc.left, h = rc.bottom - rc.top;
     const int x = er.left + ((er.right - er.left) - w) / 2;
     const int y = er.top + ((er.bottom - er.top) - h) / 2;
-    g_ph = CreateWindowExW(WS_EX_TOOLWINDOW, kPresetClass, L"布局预设", style, x, y, w, h, g_hwnd,
+    g_ph = CreateWindowExW(0, kPresetClass, L"布局预设", style, x, y, w, h, g_hwnd,
                            nullptr, g_inst, nullptr);
     if (!g_ph) return;
     EnableWindow(g_hwnd, FALSE);
@@ -1385,7 +1385,7 @@ void Open(HWND owner) {
         return;
     }
     g_owner = owner;
-    g_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, kClass, L"布局管理器",
+    g_hwnd = CreateWindowExW(0, kClass, L"布局管理器",
                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT,
                              S(1180), S(760), owner, nullptr, g_inst, nullptr);
     if (!g_hwnd) return;

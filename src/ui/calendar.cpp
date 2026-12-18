@@ -10,6 +10,8 @@
 #include <dwmapi.h>
 #pragma comment(lib, "dwmapi.lib")
 
+constexpr DWORD kWinStyle = WS_POPUP | WS_THICKFRAME;   // 带边框才有系统阴影
+
 namespace calendar {
 namespace {
 
@@ -450,11 +452,12 @@ void PositionWindow() {
     MONITORINFO mi = {sizeof(mi)};
     GetMonitorInfoW(mon, &mi);
     RECT work = mi.rcWork;
-    if (x + g_W > work.right - 8) x = work.right - g_W - 8;
+    const SIZE outer = OuterSizeForClient(g_W, g_H, kWinStyle, g_dpi);
+    if (x + outer.cx > work.right - 8) x = work.right - outer.cx - 8;
     if (x < work.left + 8) x = work.left + 8;
-    if (y + g_H > work.bottom - 8) y = work.bottom - g_H - 8;
+    if (y + outer.cy > work.bottom - 8) y = work.bottom - outer.cy - 8;
     if (y < work.top + 8) y = work.top + 8;
-    SetWindowPos(g_hwnd, HWND_TOP, x, y, g_W, g_H, SWP_NOACTIVATE);
+    SetWindowPos(g_hwnd, HWND_TOP, x, y, outer.cx, outer.cy, SWP_NOACTIVATE);
 }
 
 // ---------------- 绘制 ----------------
@@ -1216,6 +1219,9 @@ int HitCell(POINT pt) {
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+        case WM_NCHITTEST:
+            // 只取系统阴影与边框，不允许拖动边框改变大小
+            return HTCLIENT;
         case WM_CREATE: {
             BOOL dark = TRUE;
             DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
@@ -1436,7 +1442,6 @@ void RegisterClass(HINSTANCE inst) {
     wc.hInstance = inst;
     wc.lpszClassName = APP_CLASS_CAL;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.style = CS_DROPSHADOW;
     RegisterClassExW(&wc);
 }
 
@@ -1451,8 +1456,8 @@ void Open(HWND owner, uint32_t dayKey) {
     g_shown = true;
 
     if (!g_hwnd) {
-        g_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, APP_CLASS_CAL, L"",
-                                 WS_POPUP | WS_BORDER, 0, 0, 800, 600, owner, nullptr,
+        g_hwnd = CreateWindowExW(WS_EX_TOPMOST, APP_CLASS_CAL, L"",
+                                 kWinStyle, 0, 0, 800, 600, owner, nullptr,
                                  GetModuleHandleW(nullptr), nullptr);
     }
     if (!g_hwnd) return;

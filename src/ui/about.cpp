@@ -631,7 +631,7 @@ void Open(HWND owner) {
     g_owner = owner;
     g_fxPhase = FX_IDLE;
     g_break.clear();
-    g_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, APP_CLASS_ABOUT, L"关于",
+    g_hwnd = CreateWindowExW(0, APP_CLASS_ABOUT, L"关于",
                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT,
                              S(620), S(400), owner, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!g_hwnd) return;

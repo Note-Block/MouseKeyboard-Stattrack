@@ -471,7 +471,7 @@ void Open(HWND owner) {
         return;
     }
     g_owner = owner;
-    g_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"MKStat_Rules", L"名单",
+    g_hwnd = CreateWindowExW(0, L"MKStat_Rules", L"名单",
                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT,
                              S(900), S(600), owner, nullptr, g_inst, nullptr);
     if (!g_hwnd) return;
