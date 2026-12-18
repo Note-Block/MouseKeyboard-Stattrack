@@ -252,7 +252,18 @@ LRESULT CALLBACK LLMouse(int nCode, WPARAM wParam, LPARAM lParam) {
                             }
                         }
                     } else {
-                        g_capHaveEmit = false;   // 速度降下来后断开路径
+                        // 速度低于阈值：不密集记录，但每 250ms 补一个点，路径不断线
+                        if (!g_capHaveEmit) {
+                            if (recMove) PushCap(p.x, p.y, 1);
+                            g_capEmit = p;
+                            g_capEmitT = now;
+                            g_capHaveEmit = true;
+                        } else if (now - g_capEmitT >= 250 &&
+                                   (p.x != g_capEmit.x || p.y != g_capEmit.y)) {
+                            if (recMove) PushCap(p.x, p.y, 1);
+                            g_capEmit = p;
+                            g_capEmitT = now;
+                        }
                     }
                     g_capLast = p;
                     g_capLastT = now;

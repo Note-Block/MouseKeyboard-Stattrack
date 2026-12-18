@@ -205,11 +205,9 @@ Box ContentBox() {
     return b;
 }
 
-std::vector<Preset> DefaultPresets() {
-    std::vector<Preset> v;
-    v.push_back(Preset{L"默认布局", DefaultLayout()});
-
-    // 双鼠标：按键数据 / 键盘（带鼠标切换）/ 移动热力图 / 点击热力图
+namespace {
+// 双光标布局：按键数据 / 键盘（带鼠标切换）/ 移动热力图 / 点击热力图
+std::vector<Module> DoubleCursorLayout() {
     std::vector<Module> dm;
     Module data;
     data.type = kData;
@@ -239,9 +237,19 @@ std::vector<Preset> DefaultPresets() {
     ck.y = 288.42;
     ck.sx = ck.sy = 0.829;
     dm.push_back(ck);
+    return dm;
+}
+} // namespace
 
-    v.push_back(Preset{L"双鼠标", dm});
+std::vector<Preset> DefaultPresets() {
+    std::vector<Preset> v;
+    v.push_back(Preset{L"默认布局", DefaultLayout()});
+    v.push_back(Preset{L"双光标布局", DoubleCursorLayout()});
     return v;
+}
+
+bool IsDefaultPresetName(const std::wstring& name) {
+    return name == L"默认布局" || name == L"双光标布局" || name == L"双鼠标";
 }
 
 std::vector<Preset>& Presets() { return g_presets; }
@@ -327,6 +335,16 @@ void LoadPresets() {
         p.items = ReadPresetItems(file, base);
         list.push_back(std::move(p));
     }
+    // 旧名字迁移，并保证两个内置预设始终存在（不能被删掉）
+    for (auto& p : list)
+        if (p.name == L"双鼠标") p.name = L"双光标布局";
+    bool hasDefault = false, hasDouble = false;
+    for (const auto& p : list) {
+        if (p.name == L"默认布局") hasDefault = true;
+        if (p.name == L"双光标布局") hasDouble = true;
+    }
+    if (!hasDefault) list.insert(list.begin(), Preset{L"默认布局", DefaultLayout()});
+    if (!hasDouble) list.push_back(Preset{L"双光标布局", DoubleCursorLayout()});
     g_presets = std::move(list);
 }
 

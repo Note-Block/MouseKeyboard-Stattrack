@@ -1228,6 +1228,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
             COLORREF bc = theme::Primary;
             DwmSetWindowAttribute(hwnd, 34, &bc, sizeof(bc));
+            COLORREF capc = theme::Bg;
+            DwmSetWindowAttribute(hwnd, 35, &capc, sizeof(capc));
+            COLORREF txtc = theme::Text;
+            DwmSetWindowAttribute(hwnd, 36, &txtc, sizeof(txtc));
             CreateFonts(g_fonts, DpiOf(hwnd));
             return 0;
         }
@@ -1479,6 +1483,10 @@ void Open(HWND owner, uint32_t dayKey) {
         DwmSetWindowAttribute(g_hwnd, 20, &dark, sizeof(dark));
         COLORREF bc = theme::Primary;
         DwmSetWindowAttribute(g_hwnd, 34, &bc, sizeof(bc));
+        COLORREF capc = theme::Bg;
+        DwmSetWindowAttribute(g_hwnd, 35, &capc, sizeof(capc));
+        COLORREF txtc = theme::Text;
+        DwmSetWindowAttribute(g_hwnd, 36, &txtc, sizeof(txtc));
     }
     SetForegroundWindow(g_hwnd);
     SetFocus(g_hwnd);

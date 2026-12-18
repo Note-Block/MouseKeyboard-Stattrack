@@ -22,6 +22,9 @@
 #include "ui/layoutui.h"
 #include "core/util.h"
 
+#include <mmsystem.h>
+#pragma comment(lib, "winmm.lib")
+
 
 namespace {
 
@@ -350,6 +353,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
 
     bool startHidden = cmdLine && wcsstr(cmdLine, L"/autostart") != nullptr;
 
+    // 1ms 定时器精度：界面刷新要稳定到 60fps
+    timeBeginPeriod(1);
+
     g_msgTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
 
     LoadSettings();
@@ -422,6 +428,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int) {
 
     store::SaveAll();
     appicon::Destroy();
+    timeEndPeriod(1);
     if (g_mutex) CloseHandle(g_mutex);
     return 0;
 }
