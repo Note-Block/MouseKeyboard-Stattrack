@@ -108,6 +108,8 @@
     <ClCompile Include="src\ui\firstrun.cpp" />
     <ClCompile Include="src\input\input.cpp" />
     <ClCompile Include="src\ui\layout.cpp" />
+    <ClCompile Include="src\ui\layoutui.cpp" />
+    <ClCompile Include="src\ui\panelayout.cpp" />
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\ui\settings.cpp" />
     <ClCompile Include="src\store\store.cpp" />
@@ -130,6 +132,8 @@
     <ClInclude Include="src\ui\firstrun.h" />
     <ClInclude Include="src\input\input.h" />
     <ClInclude Include="src\ui\layout.h" />
+    <ClInclude Include="src\ui\layoutui.h" />
+    <ClInclude Include="src\ui\panelayout.h" />
     <ClInclude Include="src\ui\settings.h" />
     <ClInclude Include="src\store\store.h" />
     <ClInclude Include="src\ui\theme.h" />
