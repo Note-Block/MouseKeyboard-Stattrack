@@ -62,6 +62,7 @@ struct Cache {
     int      w = 0, h = 0;
 };
 Cache g_cache;
+bool g_frozen = false;
 
 void FreeCache() {
     if (g_cache.dc && g_cache.old) SelectObject(g_cache.dc, g_cache.old);
@@ -77,6 +78,8 @@ const Cache* HeatBitmap(const Params& p) {
         return nullptr;
     }
     const uint64_t stamp = cursorstore::DataStamp();
+    // 布局管理器预览期间冻结数据版本，避免数据变化时反复重渲染
+    const uint64_t stampKey = g_frozen ? g_cache.stamp : stamp;
     // 位图分辨率：目标是 1 位图像素 = 1 物理像素（放大不糊），
     // 位图内存不超过约 256MB 时用满，超出则逐级降低倍率
     int kRes = std::max(1, v.cellPx);
@@ -86,7 +89,7 @@ const Cache* HeatBitmap(const Params& p) {
     }
     const int rCells = std::max(1, p.range / v.cellPx);
     if (g_cache.dc && g_cache.dayKey == p.dayKey && g_cache.move == p.move &&
-        g_cache.range == p.range && g_cache.hardness == p.hardness && g_cache.stamp == stamp &&
+        g_cache.range == p.range && g_cache.hardness == p.hardness && g_cache.stamp == stampKey &&
         g_cache.radiusCells == rCells && g_cache.bg == theme::HeatAt(1.0) &&
         g_cache.mode == p.mode) {
         return &g_cache;
@@ -334,5 +337,7 @@ void Paint(HDC dst, const RECT& rc, const Params& p, double zoom, POINT offset) 
 
     RestoreDC(dst, save);
 }
+
+void SetFrozen(bool frozen) { g_frozen = frozen; }
 
 } // namespace cursorheat

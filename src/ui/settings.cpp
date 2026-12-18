@@ -10,6 +10,7 @@
 #include "store/store.h"
 #include "ui/theme.h"
 #include "core/util.h"
+#include "ui/layoutui.h"
 
 #include <dwmapi.h>
 #pragma comment(lib, "dwmapi.lib")
@@ -49,6 +50,7 @@ int    g_deviceMode = 0;
 int    g_colorMode = 4;   // 色阶：0 线性 1 平方根 2 幂律 3 对数 4 自动 5 双对数
 
 RECT g_btnDevice = {}, g_btnMap = {}, g_btnAutostart = {}, g_btnSave = {}, g_btnCancel = {},
+     g_btnLayout = {},
      g_btnMouse = {}, g_btnTablet = {}, g_btnOther = {}, g_btnAppearance = {},
      g_btnOpenDir = {}, g_btnRebuild = {};
 RECT g_btnRules = {};
@@ -145,7 +147,8 @@ void Layout() {
     g_btnRebuild = {ctlX, S(736), ctlX + btnW, S(736) + btnH};
     // 开机启动左右拉通，与上方分隔线同宽
     g_btnRules = {ctlX, S(958), ctlX + btnW, S(958) + btnH};
-    g_btnAutostart = {pad, S(1036), g_W - pad, S(1036) + S(30)};
+    g_btnLayout = {ctlX, S(1032), ctlX + btnW, S(1032) + btnH};
+    g_btnAutostart = {pad, S(1136), g_W - pad, S(1136) + S(30)};
     // 保存取消固定在底部栏内（不随内容滚动）
     const int barTop = g_H - g_barH;
     const int btnTop = barTop + (g_barH - S(34)) / 2;
@@ -364,12 +367,17 @@ void PaintAll(HDC dc) {
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
         DrawLabel(dc, S(26), S(960), L"特殊程序");
-        DrawButton(dc, g_btnRules, L"添加/删除程序", false, g_hover == 16);
+        DrawButton(dc, g_btnRules, L"添加/删除程序", false, g_hover == 18);
         DrawHint(dc, rightX, S(963), L"详细更改程序记录");
     }
 
+    // ---- 布局 ----
+    Section(dc, S(1008), L"布局");
+    DrawButton(dc, g_btnLayout, L"布局管理器", false, g_hover == 19);
+    DrawHint(dc, S(26) + S(196) + S(186), S(1037), L"自定义元素位置和大小");
+
     // ---- 启动与运行 ----
-    Section(dc, S(1008), L"启动与运行");
+    Section(dc, S(1108), L"启动与运行");
     {
         // 开机启动是“状态开关”而不是重要动作：底色保持主题色，用高光色描边/文字表示已开启
         const bool on = app::AutostartEnabled();
@@ -379,15 +387,15 @@ void PaintAll(HDC dc) {
         DrawTextC(dc, on ? L"开机启动：已开启" : L"开机启动：未开启", r, g_fonts.body,
                   on ? theme::Hot : theme::Text);
     }
-    DrawSmall(dc, S(26), S(1078), L"以任务计划 " APP_TASK_NAME L" 在登录时以最高权限启动，不会弹出 UAC");
+    DrawSmall(dc, S(26), S(1178), L"以任务计划 " APP_TASK_NAME L" 在登录时以最高权限启动，不会弹出 UAC");
 
     // ---- 状态 ----
     auto st = input::Status();
     std::wstring hooks = st.hooksOK ? L"钩子正常" : L"钩子异常，需重启程序";
     std::wstring raw = st.rawActive ? (L"Raw Input 正常：" + devices::LastActiveName())
                                      : L"Raw Input 暂无数据 请晃晃设备";
-    DrawSmall(dc, S(26), S(1104), L"状态 · " + hooks + L" · " + raw, theme::TextDim);
-    DrawSmall(dc, S(26), S(1124), L"鼠标 " + std::to_wstring(devices::CountMouse()) + L" 个 数位板 " +
+    DrawSmall(dc, S(26), S(1204), L"状态 · " + hooks + L" · " + raw, theme::TextDim);
+    DrawSmall(dc, S(26), S(1224), L"鼠标 " + std::to_wstring(devices::CountMouse()) + L" 个 数位板 " +
               std::to_wstring(devices::CountTablet()) + L" 个", theme::TextFaint);
 
 }
@@ -407,7 +415,8 @@ int HitTest(POINT pt) {
     if (PtInRect(&g_btnTablet, pt)) return 9;
     if (PtInRect(&g_btnOther, pt)) return 10;
     if (PtInRect(&g_btnAppearance, pt)) return 11;
-    if (PtInRect(&g_btnRules, pt)) return 16;
+    if (PtInRect(&g_btnRules, pt)) return 18;
+    if (PtInRect(&g_btnLayout, pt)) return 19;
     for (int i = 0; i < 6; ++i)
         if (PtInRect(&g_btnColor[i], pt)) return 12 + i;
     return -1;
@@ -447,7 +456,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             g_dpi = DpiOf(hwnd);
             g_s = g_dpi / 96.0;
             g_W = S(600);
-            g_contentH = S(1188);
+            g_contentH = S(1288);
             g_barH = S(56);
             g_H = S(1000);   // 默认窗口高度，内容超出部分靠滚动
             g_scrollY = 0;
@@ -615,8 +624,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     devpicker::Open(hwnd, devpicker::Mode::All);
                     InvalidateRect(hwnd, nullptr, FALSE);
                     return 0;
-                case 16:
+                case 18:
                     rulesui::Open(g_hwnd);
+                    return 0;
+                case 19:
+                    layoutui::Open(g_hwnd);
                     return 0;
                 case 11:
                     appearance::Open(hwnd);

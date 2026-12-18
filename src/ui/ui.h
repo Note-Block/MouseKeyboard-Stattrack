@@ -16,6 +16,8 @@ uint32_t CurrentDayKey();
 int    CurrentPage();
 HWND   Window();
 RECT   DateButtonScreenRect(); // 左上角日期按钮下沿的屏幕坐标
+// 供布局管理器绘制元素预览（真实数据）
+void   PaintModulePreview(HDC dc, int type, int variant, const RECT& rect, uint32_t dayKey);
 RECT   PanelScreenRect();      // 顶部详细信息面板的屏幕矩形
 void   ShowWindow_(bool show);
 void   CenterOnScreen();

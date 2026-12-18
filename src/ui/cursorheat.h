@@ -17,6 +17,9 @@ struct Params {
 //   offset : 面板内的平移（物理像素）
 void Paint(HDC dst, const RECT& rc, const Params& p, double zoom, POINT offset);
 
+// 冻结缓存：布局管理器预览时忽略数据版本变化，避免反复重渲染
+void SetFrozen(bool frozen);
+
 // 世界范围（虚拟桌面物理像素，含显示器与记录网格的外接矩形）
 RECT WorldRect(const Params& p);
 
