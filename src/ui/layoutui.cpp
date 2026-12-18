@@ -511,7 +511,6 @@ void FillRed(HDC dc, const RECT& r) {
 
 void PaintList(HDC dc) {
     const uint32_t day = ui::CurrentDayKey();
-    DrawSmall(dc, g_listRect.left + S(6), g_listRect.top - S(24), L"元素", theme::Text);
     for (int t = 0; t < panelayout::kTypeCount && t < (int)g_typeRects.size(); ++t) {
         const RECT& item = g_typeRects[t];
         const bool hover = (g_hover.kind == kList && g_hover.idx == t);
@@ -660,14 +659,11 @@ void PaintSettings(HDC dc) {
         RECT lr = {pg.lockBox.right + S(8), pg.lockY, g_setRect.right - S(12), pg.lockY + S(26)};
         DrawTextLeft(dc, L"锁定比例", lr, g_fonts.body, theme::Text);
     }
-    DrawSmall(dc, g_setRect.left + S(12), pg.hintY, L"拖动角点缩放", theme::TextFaint);
-    DrawSmall(dc, g_setRect.left + S(12), pg.hintY + S(20), L"拖到左侧列表可删除", theme::TextFaint);
 }
 
 void PaintAll(HDC dc) {
     FillRectC(dc, {0, 0, g_W, g_H}, theme::Primary);
     DrawTextLeft(dc, L"布局管理器", {S(22), S(12), g_W - S(22), S(44)}, g_fonts.title, theme::Text);
-    DrawSmall(dc, S(22), S(46), L"拖动左侧元素到布局空间；滚轮缩放，中键拖动平移", theme::TextFaint);
 
     PaintList(dc);
     PaintCanvas(dc);
