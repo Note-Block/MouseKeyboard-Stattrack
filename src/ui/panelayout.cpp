@@ -206,7 +206,7 @@ Box ContentBox() {
 }
 
 namespace {
-// 双光标布局：按键数据 / 键盘（带鼠标切换）/ 移动热力图 / 点击热力图
+// 双光标布局：按键数据 / 键盘（不带鼠标切换）/ 移动热力图 / 点击热力图
 std::vector<Module> DoubleCursorLayout() {
     std::vector<Module> dm;
     Module data;
@@ -217,7 +217,7 @@ std::vector<Module> DoubleCursorLayout() {
 
     Module kb;
     kb.type = kKeyboard;
-    kb.variant = kKbWithToggle;
+    kb.variant = kKbPlain;
     kb.x = -1324.0;
     kb.y = -146.0;
     dm.push_back(kb);
@@ -338,6 +338,10 @@ void LoadPresets() {
     // 旧名字迁移，并保证两个内置预设始终存在（不能被删掉）
     for (auto& p : list)
         if (p.name == L"双鼠标") p.name = L"双光标布局";
+    for (auto& p : list) {
+        if (p.name == L"默认布局") p.items = DefaultLayout();
+        if (p.name == L"双光标布局") p.items = DoubleCursorLayout();
+    }
     bool hasDefault = false, hasDouble = false;
     for (const auto& p : list) {
         if (p.name == L"默认布局") hasDefault = true;
