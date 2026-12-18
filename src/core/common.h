@@ -37,7 +37,7 @@
 // 应用标识
 #define APP_NAME        L"MouseKeyboard-Stattrack"
 #define APP_NAME_SHORT  L"MKStattrack"
-#define APP_VERSION     L"1.4.2"
+#define APP_VERSION     L"1.4.3"
 
 
 #define APP_TITLE       APP_NAME L" v" APP_VERSION
