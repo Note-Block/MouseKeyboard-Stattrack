@@ -474,7 +474,15 @@ EHit HitTest(POINT pt) {
 }
 
 // ---------------------------------------------------------------- 绘制
-void DrawButton(HDC dc, const RECT& rc, const std::wstring& text, bool active, bool hover) {
+void DrawButton(HDC dc, const RECT& rc, const std::wstring& text, bool active, bool hover,
+                bool disabled = false) {
+    if (disabled) {
+        FillRectC(dc, rc, theme::Bg);
+        FrameRectC(dc, rc, theme::Mix(theme::Border, theme::Bg, 0.45), 1);
+        DrawTextC(dc, text, rc, g_fonts.body, theme::Mix(theme::Bg, theme::Text, 0.35),
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        return;
+    }
     COLORREF fill = active ? theme::Hot : theme::Bg;
     if (hover) fill = theme::Mix(fill, active ? theme::OnFill(theme::Hot) : theme::Text, 0.14);
     FillRectC(dc, rc, fill);
@@ -1113,6 +1121,12 @@ EHit g_pHover;
 
 int PresetCount() { return (int)panelayout::Presets().size(); }
 
+// 选中的是内置默认预设（默认布局 / 双光标布局）时，保存当前与清除禁用
+bool PresetLocked() {
+    return g_pSel >= 0 && g_pSel < PresetCount() &&
+           panelayout::IsDefaultPresetName(panelayout::Presets()[g_pSel].name);
+}
+
 std::wstring TrimName(const std::wstring& s) {
     const size_t a = s.find_first_not_of(L" \t\r\n");
     if (a == std::wstring::npos) return L"";
@@ -1164,6 +1178,7 @@ void PresetUse() {
 void PresetOverwrite() {
     if (g_pSel < 0 || g_pSel >= PresetCount()) return;
     auto& p = panelayout::Presets()[g_pSel];
+    if (panelayout::IsDefaultPresetName(p.name)) return;   // 默认预设不可修改
     const std::wstring msg = L"用当前布局覆盖预设「" + p.name + L"」？";
     if (MessageBoxW(g_ph, msg.c_str(), L"布局预设", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     p.items = g_work;
@@ -1173,6 +1188,7 @@ void PresetOverwrite() {
 void PresetDelete() {
     if (g_pSel < 0 || g_pSel >= PresetCount()) return;
     const std::wstring name = panelayout::Presets()[g_pSel].name;
+    if (panelayout::IsDefaultPresetName(name)) return;   // 默认预设不可清除
     const std::wstring msg = L"删除预设「" + name + L"」？";
     if (MessageBoxW(g_ph, msg.c_str(), L"布局预设", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     panelayout::Presets().erase(panelayout::Presets().begin() + g_pSel);
@@ -1210,8 +1226,9 @@ void PaintPresets(HDC dc) {
     }
     DrawButton(dc, pg.newBtn, L"新建", false, g_pHover.kind == 2);
     DrawButton(dc, pg.useBtn, L"使用", true, g_pHover.kind == 3);
-    DrawButton(dc, pg.saveBtn, L"保存当前", false, g_pHover.kind == 4);
-    DrawButton(dc, pg.delBtn, L"清除", false, g_pHover.kind == 5);
+    const bool locked = PresetLocked();
+    DrawButton(dc, pg.saveBtn, L"保存当前", false, !locked && g_pHover.kind == 4, locked);
+    DrawButton(dc, pg.delBtn, L"清除", false, !locked && g_pHover.kind == 5, locked);
     DrawButton(dc, pg.closeBtn, L"关闭", false, g_pHover.kind == 6);
 }
 
@@ -1291,7 +1308,9 @@ LRESULT CALLBACK PresetWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
                 g_pHover = h;
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
-            SetCursor(LoadCursorW(nullptr, h.kind ? IDC_HAND : IDC_ARROW));
+            const bool clickable =
+                h.kind && !((h.kind == 4 || h.kind == 5) && PresetLocked());
+            SetCursor(LoadCursorW(nullptr, clickable ? IDC_HAND : IDC_ARROW));
             return 0;
         }
         case WM_LBUTTONDOWN: {
@@ -1304,8 +1323,8 @@ LRESULT CALLBACK PresetWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
                     return 0;
                 case 2: PresetNew(); return 0;
                 case 3: PresetUse(); return 0;
-                case 4: PresetOverwrite(); return 0;
-                case 5: PresetDelete(); return 0;
+                case 4: if (!PresetLocked()) PresetOverwrite(); return 0;
+                case 5: if (!PresetLocked()) PresetDelete(); return 0;
                 case 6: DestroyWindow(hwnd); return 0;
                 default: break;
             }

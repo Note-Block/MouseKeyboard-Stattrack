@@ -52,6 +52,7 @@ bool AnyOverlap(const std::vector<Module>& items);
 
 std::vector<Preset>& Presets();
 std::vector<Preset> DefaultPresets();   // 默认布局、双鼠标
+bool IsDefaultPresetName(const std::wstring& name);   // 内置默认预设，不可覆盖或删除
 void LoadPresets();
 void SavePresets();
 

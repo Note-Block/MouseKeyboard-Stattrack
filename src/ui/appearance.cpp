@@ -591,6 +591,10 @@ void Open(HWND owner) {
         DwmSetWindowAttribute(g_hwnd, 20, &dark, sizeof(dark));
         COLORREF bc = theme::Primary;
         DwmSetWindowAttribute(g_hwnd, 34, &bc, sizeof(bc));
+        COLORREF capc = theme::Bg;
+        DwmSetWindowAttribute(g_hwnd, 35, &capc, sizeof(capc));
+        COLORREF txtc = theme::Text;
+        DwmSetWindowAttribute(g_hwnd, 36, &txtc, sizeof(txtc));
     }
     SetForegroundWindow(g_hwnd);
     InvalidateRect(g_hwnd, nullptr, FALSE);

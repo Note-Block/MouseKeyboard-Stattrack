@@ -20,6 +20,9 @@ void Paint(HDC dst, const RECT& rc, const Params& p, double zoom, POINT offset);
 // 冻结缓存：布局管理器预览时忽略数据版本变化，避免反复重渲染
 void SetFrozen(bool frozen);
 
+// 清空所有热力缓存（切换主题/数据时）
+void ClearCaches();
+
 // 世界范围（虚拟桌面物理像素，含显示器与记录网格的外接矩形）
 RECT WorldRect(const Params& p);
 

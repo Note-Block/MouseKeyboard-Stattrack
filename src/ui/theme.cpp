@@ -1,4 +1,5 @@
 #include "ui/theme.h"
+#include <deque>
 
 #include "core/util.h"
 
@@ -281,6 +282,14 @@ void DrawTextLeft(HDC dc, const std::wstring& s, const RECT& r, HFONT font, COLO
     DrawTextC(dc, s, r, font, c, DT_LEFT | extra);
 }
 
+// 后台缓冲缓存：每帧重建几 MB 位图太贵，按尺寸复用（最多 4 个）
+struct BbSlot {
+    HDC dc = nullptr;
+    HBITMAP bmp = nullptr;
+    int w = 0, h = 0;
+};
+std::deque<BbSlot> g_bbSlots;
+
 bool BackBuffer::Begin(HWND hw) {
     End();
     RECT rc;
@@ -289,19 +298,38 @@ bool BackBuffer::Begin(HWND hw) {
     h = rc.bottom - rc.top;
     if (w <= 0 || h <= 0) return false;
     hwnd = hw;
+    for (size_t i = 0; i < g_bbSlots.size(); ++i) {
+        if (g_bbSlots[i].dc && g_bbSlots[i].w == w && g_bbSlots[i].h == h) {
+            BbSlot slot = g_bbSlots[i];
+            g_bbSlots.erase(g_bbSlots.begin() + i);
+            g_bbSlots.push_back(slot);
+            dc = slot.dc;
+            bmp = slot.bmp;
+            return true;
+        }
+    }
     screen = GetDC(hw);
     if (!screen) return false;
     dc = CreateCompatibleDC(screen);
     bmp = CreateCompatibleBitmap(screen, w, h);
     if (!dc || !bmp) { End(); return false; }
-    old = (HBITMAP)SelectObject(dc, bmp);
+    SelectObject(dc, bmp);
+    if (g_bbSlots.size() >= 4) {
+        BbSlot& o = g_bbSlots.front();
+        if (o.dc) DeleteDC(o.dc);
+        if (o.bmp) DeleteObject(o.bmp);
+        g_bbSlots.pop_front();
+    }
+    BbSlot ns;
+    ns.dc = dc;
+    ns.bmp = bmp;
+    ns.w = w;
+    ns.h = h;
+    g_bbSlots.push_back(ns);
     return true;
 }
 
 void BackBuffer::End() {
-    if (dc && old) SelectObject(dc, old);
-    if (bmp) DeleteObject(bmp);
-    if (dc) DeleteDC(dc);
     if (screen && hwnd) ReleaseDC(hwnd, screen);
     bmp = nullptr;
     old = nullptr;

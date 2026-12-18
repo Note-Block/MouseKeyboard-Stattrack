@@ -7,10 +7,13 @@
 #include "input/input.h"
 #include "ui/layout.h"
 #include "store/store.h"
+#include "store/cursor.h"
 #include "ui/theme.h"
 #include "ui/panelayout.h"
 #include "core/util.h"
 
+#include <cmath>
+#include <cstring>
 #include <deque>
 #include <dwmapi.h>
 #pragma comment(lib, "dwmapi.lib")
@@ -66,6 +69,18 @@ bool   g_heatMove = false;   // false=点击 true=移动
 int    g_dragMod = -1;       // 正在拖拽平移的热力图元素
 POINT  g_heatDragStart = {0, 0};
 double g_dragOffX0 = 0.0, g_dragOffY0 = 0.0;
+static double QpcMs() {
+    static LARGE_INTEGER f = {};
+    if (f.QuadPart == 0) QueryPerformanceFrequency(&f);
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return (double)t.QuadPart * 1000.0 / (double)f.QuadPart;
+}
+
+uint64_t g_drawnFp = 0;        // 上一次绘制完成时的数据指纹
+double   g_lastPaintStart = 0; // 上一次绘制开始时间（QPC ms）
+POINT  g_mouseClient = {-100000, -100000};   // 鼠标在当前客户区的位置（离开窗口时置远）
+bool   g_nearReset = false;                  // 鼠标是否在任一重置按钮的渐显半径内
 
 // 翻页：长按加速 + 连点分级
 struct NavState {
@@ -174,6 +189,38 @@ const Fonts& FontsAt(double scale) {
 
 bool HoverAt(const ModGeom& mg, int part) {
     return mg.index >= 0 && mg.index == g_hoverMod && g_hoverPart == part;
+}
+
+constexpr BYTE   kResetAlphaMin = 26;    // 常态 10% 不透明度
+constexpr BYTE   kResetAlphaMax = 204;   // 靠近按钮 80% 不透明度
+constexpr double kResetRStart = 200.0;   // 开始提亮的半径（逻辑像素）
+constexpr double kResetRFull = 20.0;     // 到达 80% 的半径（逻辑像素）
+
+// 鼠标到重置按钮中心的距离，随元素缩放
+double ResetButtonDistance(const ModGeom& mg, const POINT& pt) {
+    const double sc = std::max(0.01, std::min(mg.sx, mg.sy));
+    const double cx = (mg.btnMouseReset.left + mg.btnMouseReset.right) * 0.5;
+    const double cy = (mg.btnMouseReset.top + mg.btnMouseReset.bottom) * 0.5;
+    const double dx = pt.x - cx, dy = pt.y - cy;
+    return std::sqrt(dx * dx + dy * dy) / sc;
+}
+
+BYTE ResetButtonAlpha(const ModGeom& mg) {
+    if (mg.index < 0) return kResetAlphaMin;   // 布局管理器里的预览
+    const double d = ResetButtonDistance(mg, g_mouseClient);
+    if (d >= kResetRStart) return kResetAlphaMin;
+    if (d <= kResetRFull) return kResetAlphaMax;
+    const double t = (kResetRStart - d) / (kResetRStart - kResetRFull);
+    return (BYTE)lround(kResetAlphaMin + (kResetAlphaMax - kResetAlphaMin) * t);
+}
+
+bool MouseNearReset(const POINT& pt) {
+    for (const ModGeom& mg : g_geom.mods) {
+        if (mg.type != panelayout::kMouse || mg.variant == panelayout::kMouseSwitch) continue;
+        if (mg.btnMouseReset.right <= mg.btnMouseReset.left) continue;
+        if (ResetButtonDistance(mg, pt) < kResetRStart) return true;
+    }
+    return false;
 }
 
 void BuildModGeom(ModGeom& mg, int type, int variant, const RECT& rect, int index) {
@@ -505,9 +552,8 @@ void PaintHeatPanel(HDC dc, const ModGeom& mg, const Fonts& F, uint32_t dayKey) 
     cursorheat::Paint(dc, mg.heat, cp, zoom, off);
     FrameRectC(dc, mg.rect, theme::Border, 1);
 
-    // 「移动」「点击」变种左上角的透明重置按钮：悬停时 80% 不透明度显示
-    if (mg.variant != panelayout::kMouseSwitch && mg.btnMouseReset.right > mg.btnMouseReset.left &&
-        HoverAt(mg, kPartMouseReset)) {
+    // 「移动」「点击」变种左上角的透明重置按钮：常态 10%，鼠标靠近渐亮，进 20px 到 80%
+    if (mg.variant != panelayout::kMouseSwitch && mg.btnMouseReset.right > mg.btnMouseReset.left) {
         const int w = mg.btnMouseReset.right - mg.btnMouseReset.left;
         const int h = mg.btnMouseReset.bottom - mg.btnMouseReset.top;
         HDC mem = CreateCompatibleDC(dc);
@@ -519,13 +565,76 @@ void PaintHeatPanel(HDC dc, const ModGeom& mg, const Fonts& F, uint32_t dayKey) 
             FrameRectC(mem, br, theme::Text, 1);
             DrawTextC(mem, L"↻", br, F.stat, theme::Text,
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            BLENDFUNCTION bf = {AC_SRC_OVER, 0, 204, 0};
+            BLENDFUNCTION bf = {AC_SRC_OVER, 0, ResetButtonAlpha(mg), 0};
             AlphaBlend(dc, mg.btnMouseReset.left, mg.btnMouseReset.top, w, h, mem, 0, 0, w, h, bf);
             SelectObject(mem, old);
             DeleteObject(bmp);
         }
         if (mem) DeleteDC(mem);
     }
+}
+
+// 键盘渲染缓存：只有按键计数或样式变化时才重画，其余帧直接贴图
+struct KbCache {
+    HDC dc = nullptr;
+    HBITMAP bmp = nullptr;
+    int w = 0, h = 0;
+    uint64_t key = 0;
+};
+KbCache g_kbCache;
+
+uint64_t KeyboardFingerprint(uint32_t dayKey) {
+    Counts c;
+    store::GetDay(dayKey, c);
+    const uint64_t kMix = 1099511628211ull;
+    uint64_t h = 1469598103934665603ull;
+    h = (h ^ c.keys) * kMix;
+    for (int i = 0; i < KEY_SLOTS; ++i) h = (h ^ c.kc[i]) * kMix;
+    // 主题颜色/渐变也进指纹，换配色后缓存自动失效
+    const COLORREF th[] = {theme::Bg, theme::PanelBg, theme::Text, theme::Hot, theme::Border,
+                           theme::KeyBorder, theme::HeatAt(0.0), theme::HeatAt(0.25),
+                           theme::HeatAt(0.5), theme::HeatAt(0.75), theme::HeatAt(1.0)};
+    for (COLORREF x : th) h = (h ^ (uint64_t)x) * kMix;
+    return h ^ ((uint64_t)dayKey << 32);
+}
+
+void PaintKeyboardCached(HDC dc, const ModGeom& mg, const Fonts& F, uint32_t dayKey) {
+    const int w = mg.rect.right - mg.rect.left, h = mg.rect.bottom - mg.rect.top;
+    if (w <= 0 || h <= 0) {
+        DrawKeyboard(dc, mg, F, dayKey);
+        return;
+    }
+    const uint64_t key = KeyboardFingerprint(dayKey) ^ ((uint64_t)w << 40) ^
+                         ((uint64_t)h << 20) ^ (uint64_t)mg.keys.size() ^
+                         ((uint64_t)lround(mg.sx * 1000.0) << 52);
+    if (!g_kbCache.dc || g_kbCache.w != w || g_kbCache.h != h || g_kbCache.key != key) {
+        if (g_kbCache.dc) DeleteDC(g_kbCache.dc);
+        if (g_kbCache.bmp) DeleteObject(g_kbCache.bmp);
+        g_kbCache = KbCache{};
+        HDC mem = CreateCompatibleDC(dc);
+        HBITMAP bmp = mem ? CreateCompatibleBitmap(dc, w, h) : nullptr;
+        if (!mem || !bmp) {
+            if (mem) DeleteDC(mem);
+            if (bmp) DeleteObject(bmp);
+            DrawKeyboard(dc, mg, F, dayKey);
+            return;
+        }
+        SelectObject(mem, bmp);
+        FillRectC(mem, {0, 0, w, h}, theme::Bg);   // 未初始化的位图是黑的，先铺窗口底色
+        ModGeom lm = mg;   // 平移到 (0,0) 再画（viewport 对部分 GDI 绘制不可靠）
+        const int dx = -mg.rect.left, dy = -mg.rect.top;
+        lm.rect.left += dx; lm.rect.right += dx; lm.rect.top += dy; lm.rect.bottom += dy;
+        for (RECT& r : lm.keys) {
+            r.left += dx; r.right += dx; r.top += dy; r.bottom += dy;
+        }
+        DrawKeyboard(mem, lm, F, dayKey);
+        g_kbCache.dc = mem;
+        g_kbCache.bmp = bmp;
+        g_kbCache.w = w;
+        g_kbCache.h = h;
+        g_kbCache.key = key;
+    }
+    BitBlt(dc, mg.rect.left, mg.rect.top, w, h, g_kbCache.dc, 0, 0, SRCCOPY);
 }
 
 void PaintAll(HDC dc) {
@@ -536,12 +645,40 @@ void PaintAll(HDC dc) {
         if (mg.type == panelayout::kData) {
             PaintPanel(dc, mg, F, g_viewDay);
         } else if (mg.type == panelayout::kKeyboard) {
-            DrawKeyboard(dc, mg, F, g_viewDay);
+            PaintKeyboardCached(dc, mg, F, g_viewDay);
             if (mg.variant == panelayout::kKbWithToggle) DrawHeatToggle(dc, mg, F);
         } else {
             PaintHeatPanel(dc, mg, F, g_viewDay);
         }
     }
+}
+
+// 当前视图的数据指纹：定时器发现变了才重绘，避免空转
+uint64_t StatsFingerprint() {
+    const uint64_t kMix = 1099511628211ull;
+    uint64_t h = 1469598103934665603ull;
+    AtomicCounts* a = nullptr;
+    if (g_viewDay == 0) a = &store::LiveTotal();
+    else if (g_viewDay == store::TodayKey()) a = &store::LiveToday();
+    if (a) {
+        const uint64_t v[] = {a->keys.load(std::memory_order_relaxed),
+                              a->lb.load(std::memory_order_relaxed),
+                              a->rb.load(std::memory_order_relaxed),
+                              a->mb.load(std::memory_order_relaxed),
+                              a->back.load(std::memory_order_relaxed),
+                              a->forward.load(std::memory_order_relaxed),
+                              a->wUp.load(std::memory_order_relaxed),
+                              a->wDn.load(std::memory_order_relaxed)};
+        for (uint64_t x : v) h = (h ^ x) * kMix;
+        const double m = a->moveM.load(std::memory_order_relaxed);
+        uint64_t mb = 0;
+        std::memcpy(&mb, &m, sizeof(mb));
+        h = (h ^ mb) * kMix;
+        for (int i = 0; i < KEY_SLOTS; ++i)
+            h = (h ^ a->kc[i].load(std::memory_order_relaxed)) * kMix;
+    }
+    h = (h ^ cursorstore::DataStamp()) * kMix;
+    return h;
 }
 
 void UpdateViewDay() {
@@ -650,7 +787,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             ApplyDarkFrame(hwnd);
             ComputeGeom(hwnd);
             ApplyWindowSize(hwnd);
-            SetTimer(hwnd, 1, 1000, nullptr);
+            SetTimer(hwnd, 1, 16, nullptr);   // 界面刷新定时器（约 60fps）
             return 0;
         }
         case WM_ERASEBKGND:
@@ -658,6 +795,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC dc = BeginPaint(hwnd, &ps);
+            const double frameStart = QpcMs();
+            const uint64_t fpAtStart = StatsFingerprint();
             BackBuffer bb;
             if (bb.Begin(hwnd)) {
                 PaintAll(bb.dc);
@@ -665,13 +804,31 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 bb.End();
             }
             EndPaint(hwnd, &ps);
+            g_lastPaintStart = frameStart;
+            g_drawnFp = fpAtStart;
+            // 数据还在变就按 60fps 接着画，剩下的时间用一次性定时器补上
+            if (StatsFingerprint() != fpAtStart) {
+                const double nextAt = frameStart + 1000.0 / 60.0;
+                const double nowMs = QpcMs();
+                if (nowMs >= nextAt)
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                else
+                    SetTimer(hwnd, 4, (UINT)std::max(1.0, nextAt - nowMs), nullptr);
+            }
             return 0;
         }
         case WM_TIMER:
             if (wParam == 1) {
-                if (IsWindowVisible(hwnd)) InvalidateRect(hwnd, nullptr, FALSE);
+                // 界面刷新：最小化时暂停；后台兜底检查数据是否有变化
+                if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return 0;
+                input::DrainCursorPoints();   // 光标点按帧落进热力图数据，不再等 1 秒一次
+                if (StatsFingerprint() != g_drawnFp) InvalidateRect(hwnd, nullptr, FALSE);
             } else if (wParam == 3) {
                 TickHold();
+            } else if (wParam == 4) {
+                // 帧节奏补点：绘制完剩下的时间到下一帧再画
+                KillTimer(hwnd, 4);
+                if (IsWindowVisible(hwnd) && !IsIconic(hwnd)) InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
         case WM_APP_CURSOR_READY:
@@ -728,6 +885,20 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         case WM_MOUSEMOVE: {
             POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            g_mouseClient = pt;
+            {
+                TRACKMOUSEEVENT tme = {sizeof(tme)};
+                tme.dwFlags = TME_LEAVE;
+                tme.hwndTrack = hwnd;
+                TrackMouseEvent(&tme);
+            }
+            {
+                const bool nearReset = MouseNearReset(pt);
+                if (nearReset || g_nearReset) {
+                    g_nearReset = nearReset;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+            }
             if (g_dragMod >= 0) {
                 if (g_dragMod < (int)panelayout::Items().size()) {
                     auto& m = panelayout::Items()[g_dragMod];
@@ -744,6 +915,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             SetCursor(LoadCursorW(nullptr, (hit.mod >= 0) ? IDC_HAND : IDC_ARROW));
+            return 0;
+        }
+        case WM_MOUSELEAVE: {
+            g_mouseClient = {-100000, -100000};
+            if (g_nearReset) {
+                g_nearReset = false;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
             return 0;
         }
         case WM_LBUTTONDOWN: {
@@ -1020,6 +1199,7 @@ void OnDayRollover() {
 
 // 供布局管理器画元素预览（真实数据）
 void PaintModulePreview(HDC dc, int type, int variant, const RECT& rect, uint32_t dayKey) {
+    FillRectC(dc, rect, theme::Bg);   // 预览底图：跟主窗口底色一致，否则键盘区是黑的
     ModGeom mg;
     BuildModGeom(mg, type, variant, rect, -1);
     if (!mg.fonts) return;

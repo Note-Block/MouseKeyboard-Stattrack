@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <deque>
+#include <utility>
 #include <vector>
 
 namespace cursorheat {
@@ -60,65 +62,128 @@ struct Cache {
     HBITMAP  bmp = nullptr;
     HGDIOBJ  old = nullptr;
     int      w = 0, h = 0;
+    uint64_t builtTick = 0;
+    // 增量更新用：累积场、上次网格计数、自动色阶的 gamma
+    std::vector<double>   final;
+    std::vector<uint32_t> snap;
+    double gamma = 1.0;
+    double maxV = 0.0;
+    int gW = 0, gH = 0;
+    uint32_t* bits = nullptr;
+    uint64_t gammaTick = 0;
 };
-Cache g_cache;
+
+constexpr size_t kMaxCaches = 4;
+std::deque<Cache> g_caches;
 bool g_frozen = false;
 
-void FreeCache() {
-    if (g_cache.dc && g_cache.old) SelectObject(g_cache.dc, g_cache.old);
-    if (g_cache.dc) DeleteDC(g_cache.dc);
-    if (g_cache.bmp) DeleteObject(g_cache.bmp);
-    g_cache = Cache{};
+void FreeCache(Cache& c) {
+    if (c.dc && c.old) SelectObject(c.dc, c.old);
+    if (c.dc) DeleteDC(c.dc);
+    if (c.bmp) DeleteObject(c.bmp);
+    c = Cache{};
+}
+
+void FreeAllCaches() {
+    for (auto& c : g_caches) FreeCache(c);
+    g_caches.clear();
+}
+
+// 整图着色（kRes=1，每格一个像素）
+void ColorizeHeat(uint32_t* px, int w, int h, const std::vector<double>& fin, double maxV) {
+    const COLORREF bg = theme::HeatAt(1.0);
+    const uint32_t bgPx = 0xFF000000u | ((uint32_t)GetRValue(bg) << 16) |
+                          ((uint32_t)GetGValue(bg) << 8) | (uint32_t)GetBValue(bg);
+    constexpr int kLutN = 1024;
+    COLORREF lut[kLutN];
+    for (int i = 0; i < kLutN; ++i) lut[i] = theme::HeatAt(1.0 - (double)i / (double)(kLutN - 1));
+    const double eps = maxV * 1e-4;
+    for (int y = 0; y < h; ++y) {
+        const double* row = &fin[(size_t)y * w];
+        uint32_t* out = px + (size_t)y * w;
+        for (int x = 0; x < w; ++x) {
+            const double d = row[x];
+            if (d <= eps) {
+                out[x] = bgPx;
+                continue;
+            }
+            double t = d / maxV;
+            if (t < 0.0) t = 0.0;
+            else if (t > 1.0) t = 1.0;
+            const COLORREF c = lut[(int)(t * (double)(kLutN - 1) + 0.5)];
+            out[x] = 0xFF000000u | ((uint32_t)GetRValue(c) << 16) |
+                     ((uint32_t)GetGValue(c) << 8) | (uint32_t)GetBValue(c);
+        }
+    }
+}
+
+double ComputeAutoGamma(const uint32_t* grid, size_t cells) {
+    std::vector<uint32_t> vals;
+    vals.reserve(cells / 4);
+    for (size_t i = 0; i < cells; ++i)
+        if (grid[i]) vals.push_back(grid[i]);
+    if (vals.empty()) return 1.0;
+    const size_t mid = vals.size() / 2;
+    std::nth_element(vals.begin(), vals.begin() + mid, vals.end());
+    const double p50 = (double)vals[mid];
+    uint32_t mx = 0;
+    for (uint32_t x : vals) if (x > mx) mx = x;
+    if (p50 > 0.0 && mx > 1) {
+        double g = std::log(0.2) / std::log(p50 / (double)mx);
+        g = std::clamp(g, 0.05, 1.0);
+        return g;
+    }
+    return 1.0;
 }
 
 const Cache* HeatBitmap(const Params& p) {
     cursorstore::GridView v;
     if (!cursorstore::GetView(p.dayKey, v) || !v.valid || v.w <= 0 || v.h <= 0) {
-        FreeCache();
+        FreeAllCaches();
         return nullptr;
     }
     const uint64_t stamp = cursorstore::DataStamp();
-    // 布局管理器预览期间冻结数据版本，避免数据变化时反复重渲染
-    const uint64_t stampKey = g_frozen ? g_cache.stamp : stamp;
-    // 位图分辨率：目标是 1 位图像素 = 1 物理像素（放大不糊），
-    // 位图内存不超过约 256MB 时用满，超出则逐级降低倍率
-    int kRes = std::max(1, v.cellPx);
-    {
-        const long long budget = 256LL * 1024 * 1024;
-        while (kRes > 1 && (long long)v.w * v.h * kRes * kRes * 4 > budget) --kRes;
-    }
     const int rCells = std::max(1, p.range / v.cellPx);
-    if (g_cache.dc && g_cache.dayKey == p.dayKey && g_cache.move == p.move &&
-        g_cache.range == p.range && g_cache.hardness == p.hardness && g_cache.stamp == stampKey &&
-        g_cache.radiusCells == rCells && g_cache.bg == theme::HeatAt(1.0) &&
-        g_cache.mode == p.mode) {
-        return &g_cache;
+    // 每种参数单独缓存（移动/点击/切换 各一份），避免同帧多个热力图互相顶掉缓存
+    int matchIdx = -1;
+    for (size_t i = 0; i < g_caches.size(); ++i) {
+        const Cache& c = g_caches[i];
+        if (c.dc && c.dayKey == p.dayKey && c.move == p.move && c.range == p.range &&
+            c.hardness == p.hardness && c.radiusCells == rCells && c.mode == p.mode &&
+            c.bg == theme::HeatAt(1.0)) {
+            matchIdx = (int)i;
+            if (g_frozen || c.stamp == stamp) return &g_caches[i];
+            break;
+        }
     }
 
     const uint32_t* grid = p.move ? v.move : v.click;
     const size_t cells = (size_t)v.w * v.h;
-
+    const int bw = v.w, bh = v.h;   // kRes = 1
     const double hard = std::clamp(p.hardness, 0, 100) / 100.0;
+    Cache* cur = (matchIdx >= 0) ? &g_caches[matchIdx] : nullptr;
 
-    // 色阶压缩作用在「计数」上（笔刷之前），这样笔刷的柔和衰减只由笔刷核决定，
-    // 不会被色阶曲线影响。p.mode: 0 线性 1 平方根 2 幂律 3 对数 4 自动 5 双对数
-    double gamma = 1.0;
+    // 画笔权重表（直径 2r+1，圆外为 0）
+    const int kD = 2 * rCells + 1;
+    std::vector<double> wtab((size_t)kD * kD, 0.0);
+    for (int dy = -rCells; dy <= rCells; ++dy) {
+        for (int dx = -rCells; dx <= rCells; ++dx) {
+            const double u = std::sqrt((double)(dx * dx + dy * dy)) / (double)rCells;
+            wtab[(size_t)(dy + rCells) * kD + (dx + rCells)] = BrushWeight(u, hard);
+        }
+    }
+
+    // 自动色阶：gamma 约每 2 秒重算一次，其余沿用缓存里的值，避免每次重建都排序
+    double gamma = cur ? cur->gamma : 1.0;
+    bool gammaChanged = false;
+    bool gammaDue = false;
     if (p.mode == 4) {
-        // 自动：按当前视图非零格子的分布选指数，让中位数落在约 0.2 亮度
-        std::vector<uint32_t> vals;
-        vals.reserve(cells / 4);
-        for (size_t i = 0; i < cells; ++i)
-            if (grid[i]) vals.push_back(grid[i]);
-        if (!vals.empty()) {
-            const size_t mid = vals.size() / 2;
-            std::nth_element(vals.begin(), vals.begin() + mid, vals.end());
-            const double p50 = (double)vals[mid];
-            uint32_t mx = 0;
-            for (uint32_t x : vals) if (x > mx) mx = x;
-            if (p50 > 0.0 && mx > 1) {
-                gamma = std::log(0.2) / std::log(p50 / (double)mx);
-                gamma = std::clamp(gamma, 0.05, 1.0);
-            }
+        const uint64_t now = GetTickCount64();
+        gammaDue = !cur || now - cur->gammaTick >= 2000;
+        if (gammaDue) {
+            const double g = ComputeAutoGamma(grid, cells);
+            if (cur) gammaChanged = (g != cur->gamma);
+            gamma = g;
         }
     }
     auto compress = [&](double c) -> double {
@@ -132,18 +197,44 @@ const Cache* HeatBitmap(const Params& p) {
         }
     };
 
-    // 画笔权重表：直径 2r+1，圆外为 0
-    const int kD = 2 * rCells + 1;
-    std::vector<double> wtab((size_t)kD * kD, 0.0);
-    for (int dy = -rCells; dy <= rCells; ++dy) {
-        for (int dx = -rCells; dx <= rCells; ++dx) {
-            const double u = std::sqrt((double)(dx * dx + dy * dy)) / (double)rCells;
-            wtab[(size_t)(dy + rCells) * kD + (dx + rCells)] = BrushWeight(u, hard);
+    // 增量：已有同尺寸缓存、gamma 没变时，只对计数变化的格子打增量
+    const bool canIncremental = cur && cur->bits && cur->gW == v.w && cur->gH == v.h &&
+                                cur->final.size() == cells && cur->snap.size() == cells &&
+                                !gammaChanged;
+    if (canIncremental) {
+        std::vector<double>& fin = cur->final;
+        std::vector<uint32_t>& snap = cur->snap;
+        for (int gy = 0; gy < v.h; ++gy) {
+            const uint32_t* gros = &grid[(size_t)gy * v.w];
+            uint32_t* srow = &snap[(size_t)gy * v.w];
+            for (int gx = 0; gx < v.w; ++gx) {
+                const uint32_t c = gros[gx];
+                if (c == srow[gx]) continue;
+                const double delta = compress((double)c) - compress((double)srow[gx]);
+                srow[gx] = c;
+                if (delta == 0.0) continue;
+                const int y0 = std::max(0, gy - rCells), y1 = std::min(v.h - 1, gy + rCells);
+                const int x0 = std::max(0, gx - rCells), x1 = std::min(v.w - 1, gx + rCells);
+                for (int y = y0; y <= y1; ++y) {
+                    const double* wrow = &wtab[(size_t)(y - gy + rCells) * kD + rCells];
+                    double* drow = &fin[(size_t)y * v.w];
+                    for (int x = x0; x <= x1; ++x) drow[x] += delta * wrow[x - gx];
+                }
+            }
         }
+        double maxV = 0.0;
+        for (size_t i = 0; i < cells; ++i)
+            if (fin[i] > maxV) maxV = fin[i];
+        cur->maxV = maxV;
+        ColorizeHeat(cur->bits, bw, bh, fin, maxV);
+        cur->stamp = stamp;
+        cur->builtTick = GetTickCount64();
+        if (gammaDue) cur->gammaTick = cur->builtTick;
+        return cur;
     }
 
-    // 逐个格盖印累加（非零格才有代价，稀疏数据很快）
-    std::vector<double> final(cells, 0.0);
+    // 全量重建
+    std::vector<double> fin(cells, 0.0);
     for (int gy = 0; gy < v.h; ++gy) {
         const uint32_t* gros = &grid[(size_t)gy * v.w];
         for (int gx = 0; gx < v.w; ++gx) {
@@ -151,23 +242,18 @@ const Cache* HeatBitmap(const Params& p) {
             if (!c) continue;
             const int y0 = std::max(0, gy - rCells), y1 = std::min(v.h - 1, gy + rCells);
             const int x0 = std::max(0, gx - rCells), x1 = std::min(v.w - 1, gx + rCells);
+            const double cc = compress((double)c);
             for (int y = y0; y <= y1; ++y) {
                 const double* wrow = &wtab[(size_t)(y - gy + rCells) * kD + rCells];
-                double* drow = &final[(size_t)y * v.w];
-                for (int x = x0; x <= x1; ++x) {
-                    const double wv = wrow[x - gx];
-                    if (wv > 0.0) drow[x] += compress((double)c) * wv;
-                }
+                double* drow = &fin[(size_t)y * v.w];
+                for (int x = x0; x <= x1; ++x) drow[x] += cc * wrow[x - gx];
             }
         }
     }
-
     double maxV = 0.0;
     for (size_t i = 0; i < cells; ++i)
-        if (final[i] > maxV) maxV = final[i];
+        if (fin[i] > maxV) maxV = fin[i];
 
-    const int bw = v.w * kRes, bh = v.h * kRes;
-    FreeCache();
     BITMAPINFO bi = {};
     bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bi.bmiHeader.biWidth = bw;
@@ -185,57 +271,71 @@ const Cache* HeatBitmap(const Params& p) {
     }
     HGDIOBJ old = SelectObject(dc, bmp);
     uint32_t* px = (uint32_t*)bits;
+    ColorizeHeat(px, bw, bh, fin, maxV);
 
-    const COLORREF bg = theme::HeatAt(1.0);   // 无数据=最冷色
-    const int bgR = GetRValue(bg), bgG = GetGValue(bg), bgB = GetBValue(bg);
-    const uint32_t bgPx = 0xFF000000u | ((uint32_t)bgR << 16) | ((uint32_t)bgG << 8) | (uint32_t)bgB;
-    const double eps = maxV * 1e-4;
+    Cache nc;
+    nc.dayKey = p.dayKey;
+    nc.move = p.move;
+    nc.range = p.range;
+    nc.hardness = p.hardness;
+    nc.radiusCells = rCells;
+    nc.mode = p.mode;
+    nc.stamp = stamp;
+    nc.bg = theme::HeatAt(1.0);
+    nc.bmp = bmp;
+    nc.dc = dc;
+    nc.old = old;
+    nc.w = bw;
+    nc.h = bh;
+    nc.builtTick = GetTickCount64();
+    nc.final = std::move(fin);
+    nc.snap.assign(grid, grid + cells);
+    nc.gamma = gamma;
+    nc.maxV = maxV;
+    nc.gW = v.w;
+    nc.gH = v.h;
+    nc.bits = px;
+    nc.gammaTick = (p.mode == 4 && gammaDue) ? nc.builtTick : (cur ? cur->gammaTick : 0);
 
-    // 色带查表：全屏分辨率下逐像素算渐变色太贵，先做 1024 级 LUT
-    constexpr int kLutN = 1024;
-    std::vector<COLORREF> lut(kLutN);
-    for (int i = 0; i < kLutN; ++i)
-        lut[i] = theme::HeatAt(1.0 - (double)i / (double)(kLutN - 1));
-    const double inv = 1.0 / (double)kRes;
-    for (int by = 0; by < bh; ++by) {
-        const double fy = std::clamp((by + 0.5) * inv - 0.5, 0.0, (double)(v.h - 1));
-        const int y0 = (int)fy, y1 = std::min(y0 + 1, v.h - 1);
-        const double wy = fy - y0;
-        const double* r0 = &final[(size_t)y0 * v.w];
-        const double* r1 = &final[(size_t)y1 * v.w];
-        uint32_t* out = px + (size_t)by * bw;
-        for (int bx = 0; bx < bw; ++bx) {
-            const double fx = std::clamp((bx + 0.5) * inv - 0.5, 0.0, (double)(v.w - 1));
-            const int x0 = (int)fx, x1 = std::min(x0 + 1, v.w - 1);
-            const double wx = fx - x0;
-            const double a = r0[x0] + (r0[x1] - r0[x0]) * wx;
-            const double b = r1[x0] + (r1[x1] - r1[x0]) * wx;
-            const double d = (maxV <= 0) ? 0.0 : (a + (b - a) * wy);
-            if (d <= eps) {
-                out[bx] = bgPx;
-                continue;
-            }
-            const double t = std::clamp(d / maxV, 0.0, 1.0);
-            COLORREF c = lut[(int)(t * (double)(kLutN - 1) + 0.5)];
-            out[bx] = 0xFF000000u | ((uint32_t)GetRValue(c) << 16) | ((uint32_t)GetGValue(c) << 8) |
-                      (uint32_t)GetBValue(c);
-        }
+    if (matchIdx >= 0) {
+        FreeCache(g_caches[matchIdx]);
+        g_caches[matchIdx] = std::move(nc);
+        return &g_caches[matchIdx];
     }
+    if (g_caches.size() >= kMaxCaches) {
+        FreeCache(g_caches.front());
+        g_caches.pop_front();
+    }
+    g_caches.push_back(std::move(nc));
+    return &g_caches.back();
+}
 
-    g_cache.dayKey = p.dayKey;
-    g_cache.move = p.move;
-    g_cache.range = p.range;
-    g_cache.hardness = p.hardness;
-    g_cache.radiusCells = rCells;
-    g_cache.mode = p.mode;
-    g_cache.stamp = stamp;
-    g_cache.bg = bg;
-    g_cache.bmp = bmp;
-    g_cache.dc = dc;
-    g_cache.old = old;
-    g_cache.w = bw;
-    g_cache.h = bh;
-    return &g_cache;
+// ---------------------------------------------------------------- 视图缓存
+// 记录每个面板尺寸下已经缩放好的热力位图，重绘时直接贴图，
+// 避免每帧都从 2276x1474 的源位图 HALFTONE 缩放（一次 6ms）。
+struct ViewCache {
+    uint32_t dayKey = 0;
+    bool move = false;
+    int range = 0, hardness = 0, mode = 0;
+    uint64_t stamp = 0;
+    int zoomKey = 0, offX = 0, offY = 0;
+    int w = 0, h = 0;
+    COLORREF bg = 0;
+    HDC dc = nullptr;
+    HBITMAP bmp = nullptr;
+};
+constexpr size_t kMaxViews = 4;
+std::deque<ViewCache> g_views;
+
+void FreeView(ViewCache& c) {
+    if (c.dc) DeleteDC(c.dc);
+    if (c.bmp) DeleteObject(c.bmp);
+    c = ViewCache{};
+}
+
+void FreeAllViews() {
+    for (auto& v : g_views) FreeView(v);
+    g_views.clear();
 }
 
 // ---------------------------------------------------------------- 虚线矩形
@@ -304,11 +404,60 @@ void Paint(HDC dst, const RECT& rc, const Params& p, double zoom, POINT offset) 
             RECT g = {v.originX, v.originY, v.originX + v.w * v.cellPx,
                       v.originY + v.h * v.cellPx};
             RECT d = {tx(g.left), ty(g.top), tx(g.right), ty(g.bottom)};
-            if (d.right > d.left && d.bottom > d.top) {
-                SetStretchBltMode(dst, HALFTONE);
-                SetBrushOrgEx(dst, 0, 0, nullptr);
-                StretchBlt(dst, d.left, d.top, d.right - d.left, d.bottom - d.top, hb->dc, 0, 0,
-                           hb->w, hb->h, SRCCOPY);
+            const int vw = rc.right - rc.left, vh = rc.bottom - rc.top;
+            if (d.right > d.left && d.bottom > d.top && vw > 0 && vh > 0) {
+                const int zoomKey = (int)lround(std::clamp(zoom, 0.01, 8.0) * 1000.0);
+                const int offX = (int)offset.x, offY = (int)offset.y;
+                ViewCache* hit = nullptr;
+                for (auto& c : g_views) {
+                    if (c.dc && c.dayKey == hb->dayKey && c.move == hb->move &&
+                        c.range == hb->range && c.hardness == hb->hardness &&
+                        c.mode == hb->mode && c.stamp == hb->stamp && c.zoomKey == zoomKey &&
+                        c.offX == offX && c.offY == offY && c.w == vw && c.h == vh &&
+                        c.bg == hb->bg) {
+                        hit = &c;
+                        break;
+                    }
+                }
+                if (!hit) {
+                    HDC mem = CreateCompatibleDC(dst);
+                    HBITMAP bmp = mem ? CreateCompatibleBitmap(dst, vw, vh) : nullptr;
+                    if (mem && bmp) {
+                        SelectObject(mem, bmp);
+                        FillRectC(mem, {0, 0, vw, vh}, theme::HeatAt(1.0));
+                        RECT dd = {d.left - rc.left, d.top - rc.top, d.right - rc.left,
+                                   d.bottom - rc.top};
+                        SetStretchBltMode(mem, HALFTONE);
+                        SetBrushOrgEx(mem, 0, 0, nullptr);
+                        StretchBlt(mem, dd.left, dd.top, dd.right - dd.left, dd.bottom - dd.top,
+                                   hb->dc, 0, 0, hb->w, hb->h, SRCCOPY);
+                        if (g_views.size() >= kMaxViews) {
+                            FreeView(g_views.front());
+                            g_views.pop_front();
+                        }
+                        ViewCache nc;
+                        nc.dayKey = hb->dayKey;
+                        nc.move = hb->move;
+                        nc.range = hb->range;
+                        nc.hardness = hb->hardness;
+                        nc.mode = hb->mode;
+                        nc.stamp = hb->stamp;
+                        nc.zoomKey = zoomKey;
+                        nc.offX = offX;
+                        nc.offY = offY;
+                        nc.w = vw;
+                        nc.h = vh;
+                        nc.bg = hb->bg;
+                        nc.dc = mem;
+                        nc.bmp = bmp;
+                        g_views.push_back(nc);
+                        hit = &g_views.back();
+                    } else {
+                        if (mem) DeleteDC(mem);
+                        if (bmp) DeleteObject(bmp);
+                    }
+                }
+                if (hit) BitBlt(dst, rc.left, rc.top, vw, vh, hit->dc, 0, 0, SRCCOPY);
             }
         }
     }
@@ -339,5 +488,10 @@ void Paint(HDC dst, const RECT& rc, const Params& p, double zoom, POINT offset) 
 }
 
 void SetFrozen(bool frozen) { g_frozen = frozen; }
+
+void ClearCaches() {
+    FreeAllViews();
+    FreeAllCaches();
+}
 
 } // namespace cursorheat
