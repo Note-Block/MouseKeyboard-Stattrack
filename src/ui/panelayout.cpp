@@ -171,6 +171,15 @@ bool RectOf(const Module& m, Box& out) {
     return true;
 }
 
+bool FrameOf(const Module& m, Box& out) {
+    if (!RectOf(m, out)) return false;
+    out.left -= kFrame;
+    out.top -= kFrame;
+    out.right += kFrame;
+    out.bottom += kFrame;
+    return true;
+}
+
 Box ContentBox() {
     Box b;
     bool any = false;
@@ -200,7 +209,7 @@ bool AnyOverlap(const std::vector<Module>& items) {
     rects.reserve(items.size());
     for (const Module& m : items) {
         Box r;
-        if (RectOf(m, r)) rects.push_back(r);
+        if (FrameOf(m, r)) rects.push_back(r);
     }
     for (size_t i = 0; i < rects.size(); ++i) {
         for (size_t j = i + 1; j < rects.size(); ++j) {

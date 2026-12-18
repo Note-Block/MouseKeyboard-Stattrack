@@ -3,10 +3,13 @@
 #include "ui/panelayout.h"
 #include "ui/ui.h"
 #include "ui/theme.h"
+#include "ui/cursorheat.h"
 #include "core/util.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <deque>
 
 #include <dwmapi.h>
 #pragma comment(lib, "dwmapi.lib")
@@ -16,6 +19,8 @@ namespace layoutui {
 namespace {
 
 constexpr const wchar_t* kClass = L"MKStat_Layout";
+constexpr int kPctEditX = 1001;
+constexpr int kPctEditY = 1002;
 
 HWND g_hwnd = nullptr;
 HWND g_owner = nullptr;
@@ -27,6 +32,12 @@ Fonts g_fonts;
 
 std::vector<panelayout::Module> g_work;
 int g_sel = -1;
+
+// 缩放百分比输入框
+HWND g_edPctX = nullptr;
+HWND g_edPctY = nullptr;
+HBRUSH g_editBrush = nullptr;
+bool g_syncingEdits = false;
 
 // 视图：布局坐标 → 窗口像素
 double g_scale = 1.0;
@@ -72,16 +83,103 @@ bool g_overList = false;
 bool g_guideX = false, g_guideY = false;
 double g_guideXv = 0.0, g_guideYv = 0.0;
 
-// 选中元素的右侧设置区几何
+// ---------------------------------------------------------------- 预览位图缓存
+// 布局编辑器重绘很频繁，缓存每个元素在当前像素尺寸下的结果，避免每次重绘都
+// 重新画键帽、文字和热力图（热力图缩放一次很贵）。
+struct Preview {
+    int type = 0, variant = 0;
+    int w = 0, h = 0;
+    uint32_t day = 0;
+    HDC dc = nullptr;
+    HBITMAP bmp = nullptr;
+};
+std::deque<Preview> g_previews;
+
+void ClearPreviews() {
+    for (auto& p : g_previews) {
+        if (p.dc) DeleteDC(p.dc);
+        if (p.bmp) DeleteObject(p.bmp);
+    }
+    g_previews.clear();
+}
+
+void DrawPreview(HDC dst, const RECT& rc, int type, int variant, uint32_t day) {
+    const int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) return;
+    for (const auto& p : g_previews) {
+        if (p.type == type && p.variant == variant && p.w == w && p.h == h && p.day == day) {
+            BitBlt(dst, rc.left, rc.top, w, h, p.dc, 0, 0, SRCCOPY);
+            return;
+        }
+    }
+    if (g_previews.size() >= 48) {
+        Preview& o = g_previews.front();
+        if (o.dc) DeleteDC(o.dc);
+        if (o.bmp) DeleteObject(o.bmp);
+        g_previews.pop_front();
+    }
+    Preview p;
+    p.type = type;
+    p.variant = variant;
+    p.w = w;
+    p.h = h;
+    p.day = day;
+    p.dc = CreateCompatibleDC(dst);
+    p.bmp = p.dc ? CreateCompatibleBitmap(dst, w, h) : nullptr;
+    if (!p.dc || !p.bmp) {
+        if (p.dc) DeleteDC(p.dc);
+        if (p.bmp) DeleteObject(p.bmp);
+        return;
+    }
+    SelectObject(p.dc, p.bmp);
+    ui::PaintModulePreview(p.dc, type, variant, RECT{0, 0, w, h}, day);
+    g_previews.push_back(p);
+    BitBlt(dst, rc.left, rc.top, w, h, g_previews.back().dc, 0, 0, SRCCOPY);
+}
+
+// 缩放拖动时先把原尺寸预览拉伸显示，松手后再重新渲染，避免每一帧都重画内容
+HDC g_dragPrevDc = nullptr;
+HBITMAP g_dragPrevBmp = nullptr;
+int g_dragPrevW = 0, g_dragPrevH = 0;
+
+void ClearDragPreview() {
+    if (g_dragPrevDc) DeleteDC(g_dragPrevDc);
+    if (g_dragPrevBmp) DeleteObject(g_dragPrevBmp);
+    g_dragPrevDc = nullptr;
+    g_dragPrevBmp = nullptr;
+    g_dragPrevW = g_dragPrevH = 0;
+}
+
+void MakeDragPreview(int type, int variant, int w, int h, uint32_t day) {
+    ClearDragPreview();
+    if (w <= 0 || h <= 0) return;
+    HDC screen = GetDC(nullptr);
+    g_dragPrevDc = CreateCompatibleDC(screen);
+    g_dragPrevBmp = g_dragPrevDc ? CreateCompatibleBitmap(screen, w, h) : nullptr;
+    if (screen) ReleaseDC(nullptr, screen);
+    if (!g_dragPrevDc || !g_dragPrevBmp) {
+        ClearDragPreview();
+        return;
+    }
+    SelectObject(g_dragPrevDc, g_dragPrevBmp);
+    ui::PaintModulePreview(g_dragPrevDc, type, variant, RECT{0, 0, w, h}, day);
+    g_dragPrevW = w;
+    g_dragPrevH = h;
+}
+
+// ---------------------------------------------------------------- 右侧设置区几何
 struct PaneGeom {
     std::vector<RECT> variants;
     RECT lockBox = {0, 0, 0, 0};
+    RECT xField = {0, 0, 0, 0}, yField = {0, 0, 0, 0};
+    RECT xLabel = {0, 0, 0, 0}, yLabel = {0, 0, 0, 0};
     int titleY = 0;
     int varLabelY = 0;
     int scaleLabelY = 0;
     int scaleValueY = 0;
     int lockY = 0;
     int hintY = 0;
+    bool showY = false;
 };
 
 PaneGeom PaneRects() {
@@ -101,7 +199,20 @@ PaneGeom PaneRects() {
         if (vc == 0) y += S(20);
         g.scaleLabelY = y + S(14);
         g.scaleValueY = g.scaleLabelY + S(22);
-        g.lockY = g.scaleValueY + S(26);
+        const int fy = g.scaleValueY;
+        const int fh = S(24);
+        const int fw = S(58);
+        if (m.type == panelayout::kKeyboard) {
+            g.xField = RECT{x, fy, x + fw, fy + fh};
+        } else {
+            g.showY = true;
+            g.xLabel = RECT{x, fy, x + S(14), fy + fh};
+            g.xField = RECT{x + S(18), fy, x + S(18) + fw, fy + fh};
+            const int yl = g.xField.right + S(30);
+            g.yLabel = RECT{yl, fy, yl + S(14), fy + fh};
+            g.yField = RECT{yl + S(18), fy, yl + S(18) + fw, fy + fh};
+        }
+        g.lockY = fy + fh + S(14);
         if (m.type != panelayout::kKeyboard)
             g.lockBox = RECT{x, g.lockY + S(5), x + S(18), g.lockY + S(23)};
         g.hintY = g.lockY + S(46);
@@ -114,6 +225,83 @@ PaneGeom PaneRects() {
     return g;
 }
 
+void SyncEdits() {
+    if (!g_edPctX || !g_edPctY) return;
+    if (g_sel < 0 || g_sel >= (int)g_work.size()) {
+        ShowWindow(g_edPctX, SW_HIDE);
+        ShowWindow(g_edPctY, SW_HIDE);
+        return;
+    }
+    const PaneGeom pg = PaneRects();
+    const auto& m = g_work[g_sel];
+    auto place = [&](HWND ed, const RECT& r, double v, bool show) {
+        if (!show) {
+            ShowWindow(ed, SW_HIDE);
+            return;
+        }
+        MoveWindow(ed, r.left, r.top, r.right - r.left, r.bottom - r.top, TRUE);
+        wchar_t buf[32];
+        swprintf_s(buf, L"%.0f", v * 100.0);
+        wchar_t cur[32] = {};
+        GetWindowTextW(ed, cur, 32);
+        if (wcscmp(cur, buf) != 0) {
+            g_syncingEdits = true;
+            SetWindowTextW(ed, buf);
+            g_syncingEdits = false;
+        }
+        ShowWindow(ed, SW_SHOW);
+    };
+    place(g_edPctX, pg.xField, m.sx, true);
+    place(g_edPctY, pg.yField, m.sy, pg.showY);
+}
+
+void ApplyEditPercent(bool isY) {
+    if (g_sel < 0 || g_sel >= (int)g_work.size()) return;
+    HWND ed = isY ? g_edPctY : g_edPctX;
+    wchar_t buf[32] = {};
+    GetWindowTextW(ed, buf, 32);
+    if (buf[0] == 0) return;
+    const int v = (int)wcstol(buf, nullptr, 10);
+    if (v < 10 || v > 300) return;
+    auto& m = g_work[g_sel];
+    const double sc = v / 100.0;
+    if (m.type == panelayout::kKeyboard || m.lock) {
+        m.sx = sc;
+        m.sy = sc;
+    } else if (isY) {
+        m.sy = sc;
+    } else {
+        m.sx = sc;
+    }
+    SyncEdits();
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+
+void CommitEdit(bool isY) {
+    if (g_sel < 0 || g_sel >= (int)g_work.size()) return;
+    HWND ed = isY ? g_edPctY : g_edPctX;
+    wchar_t buf[32] = {};
+    GetWindowTextW(ed, buf, 32);
+    if (buf[0] == 0) {
+        SyncEdits();
+        return;
+    }
+    int v = (int)wcstol(buf, nullptr, 10);
+    v = std::clamp(v, 10, 300);
+    auto& m = g_work[g_sel];
+    const double sc = v / 100.0;
+    if (m.type == panelayout::kKeyboard || m.lock) {
+        m.sx = sc;
+        m.sy = sc;
+    } else if (isY) {
+        m.sy = sc;
+    } else {
+        m.sx = sc;
+    }
+    SyncEdits();
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+
 void CollectTargets(int exclude, std::vector<double>& tx, std::vector<double>& ty) {
     tx.clear();
     ty.clear();
@@ -122,7 +310,7 @@ void CollectTargets(int exclude, std::vector<double>& tx, std::vector<double>& t
     for (int i = 0; i < (int)g_work.size(); ++i) {
         if (i == exclude) continue;
         panelayout::Box b;
-        if (!panelayout::RectOf(g_work[i], b)) continue;
+        if (!panelayout::FrameOf(g_work[i], b)) continue;
         tx.push_back(b.left);
         tx.push_back(b.right);
         ty.push_back(b.top);
@@ -155,7 +343,7 @@ bool UniformScale(const panelayout::Module& m) {
     return m.type == panelayout::kKeyboard || m.lock;
 }
 
-// 按角点拖动计算新尺寸；px/py 为鼠标在布局坐标中的位置
+// 按角点拖动计算新尺寸；对侧角点固定为锚点，px/py 为鼠标在布局坐标中的位置
 void ResizeFrom(const panelayout::Module& orig, int corner, double px, double py,
                 panelayout::Module& out) {
     out = orig;
@@ -339,10 +527,7 @@ void PaintList(HDC dc) {
         RECT pr = {pv.left + (pv.right - pv.left - w) / 2, pv.top + (pv.bottom - pv.top - h) / 2, 0, 0};
         pr.right = pr.left + w;
         pr.bottom = pr.top + h;
-        const int save = SaveDC(dc);
-        IntersectClipRect(dc, pv.left, pv.top, pv.right, pv.bottom);
-        ui::PaintModulePreview(dc, t, panelayout::DefaultVariant(t), pr, day);
-        RestoreDC(dc, save);
+        DrawPreview(dc, pr, t, panelayout::DefaultVariant(t), day);
 
         RECT nr = {item.left, item.bottom - S(28), item.right, item.bottom - S(4)};
         DrawTextC(dc, panelayout::TypeName(t), nr, g_fonts.tiny, theme::Text,
@@ -367,18 +552,26 @@ void PaintCanvas(HDC dc) {
     }
 
     // 元素
-    for (const auto& m : g_work) {
+    for (int i = 0; i < (int)g_work.size(); ++i) {
+        const auto& m = g_work[i];
         RECT r = ViewRect(m);
-        ui::PaintModulePreview(dc, m.type, m.variant, r, day);
+        if (g_drag == kDragResize && i == g_sel && g_dragPrevDc) {
+            SetStretchBltMode(dc, HALFTONE);
+            SetBrushOrgEx(dc, 0, 0, nullptr);
+            StretchBlt(dc, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                       g_dragPrevDc, 0, 0, g_dragPrevW, g_dragPrevH, SRCCOPY);
+        } else {
+            DrawPreview(dc, r, m.type, m.variant, day);
+        }
     }
 
     // 重叠区域：红色半透明
     for (int i = 0; i < (int)g_work.size(); ++i) {
         panelayout::Box a;
-        if (!panelayout::RectOf(g_work[i], a)) continue;
+        if (!panelayout::FrameOf(g_work[i], a)) continue;
         for (int j = i + 1; j < (int)g_work.size(); ++j) {
             panelayout::Box b;
-            if (!panelayout::RectOf(g_work[j], b)) continue;
+            if (!panelayout::FrameOf(g_work[j], b)) continue;
             const double l = std::max(a.left, b.left), t = std::max(a.top, b.top);
             const double r = std::min(a.right, b.right), btm = std::min(a.bottom, b.bottom);
             if (l < r && t < btm) {
@@ -414,7 +607,7 @@ void PaintCanvas(HDC dc) {
     // 从列表拖出的预览
     if (g_drag == kDragNew && g_ghostValid) {
         const RECT r = ViewRect(g_ghost);
-        ui::PaintModulePreview(dc, g_ghost.type, g_ghost.variant, r, day);
+        DrawPreview(dc, r, g_ghost.type, g_ghost.variant, day);
         FrameRectC(dc, r, theme::Hot, 2);
     }
 
@@ -444,15 +637,21 @@ void PaintSettings(HDC dc) {
     }
     if (vc == 0) DrawSmall(dc, g_setRect.left + S(12), pg.varLabelY + S(22), L"无变种", theme::TextFaint);
 
-    wchar_t buf[96];
     DrawSmall(dc, g_setRect.left + S(12), pg.scaleLabelY, L"缩放", theme::TextDim);
-    if (m.type == panelayout::kKeyboard) {
-        swprintf_s(buf, L"%.0f%%", m.sx * 100.0);
+    if (pg.showY) {
+        const int fh = pg.xField.bottom - pg.xField.top;
+        RECT xl = {pg.xLabel.left, pg.xLabel.top, pg.xLabel.right, pg.xLabel.top + fh};
+        RECT yl = {pg.yLabel.left, pg.yLabel.top, pg.yLabel.right, pg.yLabel.top + fh};
+        DrawTextC(dc, L"X", xl, g_fonts.body, theme::Text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        DrawTextC(dc, L"Y", yl, g_fonts.body, theme::Text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        RECT xp = {pg.xField.right + S(3), pg.xField.top, pg.xField.right + S(15), pg.xField.top + fh};
+        RECT yp = {pg.yField.right + S(3), pg.yField.top, pg.yField.right + S(15), pg.yField.top + fh};
+        DrawTextC(dc, L"%", xp, g_fonts.tiny, theme::TextDim);
+        DrawTextC(dc, L"%", yp, g_fonts.tiny, theme::TextDim);
     } else {
-        swprintf_s(buf, L"宽 %.0f%%    高 %.0f%%", m.sx * 100.0, m.sy * 100.0);
+        RECT xp = {pg.xField.right + S(3), pg.xField.top, pg.xField.right + S(15), pg.xField.bottom};
+        DrawTextC(dc, L"%", xp, g_fonts.tiny, theme::TextDim);
     }
-    RECT vr = {g_setRect.left + S(12), pg.scaleValueY, g_setRect.right - S(12), pg.scaleValueY + S(22)};
-    DrawTextLeft(dc, buf, vr, g_fonts.body, theme::Text);
 
     if (m.type != panelayout::kKeyboard) {
         const bool on = m.lock;
@@ -489,7 +688,7 @@ void TrySave() {
         return;
     }
     if (panelayout::AnyOverlap(g_work)) {
-        MessageBoxW(g_hwnd, L"存在重叠的元素，请调整后再保存", L"布局管理器",
+        MessageBoxW(g_hwnd, L"存在重叠或间距不足的元素，请调整后再保存", L"布局管理器",
                     MB_OK | MB_ICONWARNING);
         return;
     }
@@ -515,15 +714,18 @@ void UpdateGhost(POINT pt) {
     CollectTargets(-1, tx, ty);
     const double th = S(8) / g_scale;
     double d = 0.0, gv = 0.0;
-    if (SnapEdges(m.x, m.x + bw, tx, th, d, gv)) {
-        m.x += d;
-        g_guideX = true;
-        g_guideXv = gv;
-    }
-    if (SnapEdges(m.y, m.y + bh, ty, th, d, gv)) {
-        m.y += d;
-        g_guideY = true;
-        g_guideYv = gv;
+    panelayout::Box fb;
+    if (panelayout::FrameOf(m, fb)) {
+        if (SnapEdges(fb.left, fb.right, tx, th, d, gv)) {
+            m.x += d;
+            g_guideX = true;
+            g_guideXv = gv;
+        }
+        if (SnapEdges(fb.top, fb.bottom, ty, th, d, gv)) {
+            m.y += d;
+            g_guideY = true;
+            g_guideYv = gv;
+        }
     }
     g_ghost = m;
     g_ghostValid = true;
@@ -535,7 +737,7 @@ void UpdateMove(POINT pt) {
     m.x = g_dragOrig.x + (pt.x - g_dragStart.x) / g_scale;
     m.y = g_dragOrig.y + (pt.y - g_dragStart.y) / g_scale;
     panelayout::Box b;
-    if (panelayout::RectOf(m, b)) {
+    if (panelayout::FrameOf(m, b)) {
         std::vector<double> tx, ty;
         CollectTargets(g_sel, tx, ty);
         const double th = S(8) / g_scale;
@@ -561,21 +763,52 @@ void UpdateResize(POINT pt) {
     std::vector<double> tx, ty;
     CollectTargets(g_sel, tx, ty);
     const double th = S(8) / g_scale;
-    double d = 0.0, gv = 0.0;
+    const bool leftSide = (g_dragCorner == 0 || g_dragCorner == 3);
+    const bool topSide = (g_dragCorner == 0 || g_dragCorner == 1);
     g_guideX = g_guideY = false;
-    if (SnapEdges(px, px, tx, th, d, gv)) {
-        px += d;
-        g_guideX = true;
-        g_guideXv = gv;
+    // 光标在可见边上，参与吸附的是外框边（左右/上下各偏移 5px）
+    {
+        double best = th, d = 0.0, gv = 0.0;
+        bool found = false;
+        for (double t : tx) {
+            const double cand = leftSide ? t + panelayout::kFrame : t - panelayout::kFrame;
+            const double dd = cand - px;
+            if (std::fabs(dd) < best) {
+                best = std::fabs(dd);
+                d = dd;
+                gv = t;
+                found = true;
+            }
+        }
+        if (found) {
+            px += d;
+            g_guideX = true;
+            g_guideXv = gv;
+        }
     }
-    if (SnapEdges(py, py, ty, th, d, gv)) {
-        py += d;
-        g_guideY = true;
-        g_guideYv = gv;
+    {
+        double best = th, d = 0.0, gv = 0.0;
+        bool found = false;
+        for (double t : ty) {
+            const double cand = topSide ? t + panelayout::kFrame : t - panelayout::kFrame;
+            const double dd = cand - py;
+            if (std::fabs(dd) < best) {
+                best = std::fabs(dd);
+                d = dd;
+                gv = t;
+                found = true;
+            }
+        }
+        if (found) {
+            py += d;
+            g_guideY = true;
+            g_guideYv = gv;
+        }
     }
     panelayout::Module out;
     ResizeFrom(g_dragOrig, g_dragCorner, px, py, out);
     g_work[g_sel] = out;
+    SyncEdits();
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -603,6 +836,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             g_sel = -1;
             LayoutWindow();
             FitView();
+            g_editBrush = CreateSolidBrush(theme::PanelBg);
+            g_edPctX = CreateWindowExW(0, L"EDIT", L"",
+                                       WS_CHILD | ES_AUTOHSCROLL | ES_NUMBER | ES_CENTER, 0, 0, 10, 10,
+                                       hwnd, (HMENU)(INT_PTR)kPctEditX, g_inst, nullptr);
+            g_edPctY = CreateWindowExW(0, L"EDIT", L"",
+                                       WS_CHILD | ES_AUTOHSCROLL | ES_NUMBER | ES_CENTER, 0, 0, 10, 10,
+                                       hwnd, (HMENU)(INT_PTR)kPctEditY, g_inst, nullptr);
+            if (g_edPctX) SendMessageW(g_edPctX, WM_SETFONT, (WPARAM)g_fonts.body, TRUE);
+            if (g_edPctY) SendMessageW(g_edPctY, WM_SETFONT, (WPARAM)g_fonts.body, TRUE);
+            SyncEdits();
+            cursorheat::SetFrozen(true);
             return 0;
         }
         case WM_ERASEBKGND:
@@ -619,12 +863,31 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             EndPaint(hwnd, &ps);
             return 0;
         }
+        case WM_CTLCOLOREDIT: {
+            HDC dc = (HDC)wParam;
+            SetBkColor(dc, theme::PanelBg);
+            SetTextColor(dc, theme::Text);
+            return (LRESULT)g_editBrush;
+        }
+        case WM_COMMAND: {
+            const int id = LOWORD(wParam);
+            const int code = HIWORD(wParam);
+            if (id == kPctEditX || id == kPctEditY) {
+                if (g_syncingEdits) return 0;
+                const bool isY = (id == kPctEditY);
+                if (code == EN_CHANGE) ApplyEditPercent(isY);
+                else if (code == EN_KILLFOCUS) CommitEdit(isY);
+                return 0;
+            }
+            break;
+        }
         case WM_MOUSEMOVE: {
             POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             if (g_drag == kDragNew) {
                 g_overList = PtInRect(&g_listRect, pt) != FALSE;
                 UpdateGhost(pt);
-                InvalidateRect(hwnd, nullptr, FALSE);
+                InvalidateRect(hwnd, &g_canvasRect, FALSE);
+                if (g_overList) InvalidateRect(hwnd, &g_listRect, FALSE);
                 return 0;
             }
             if (g_drag == kDragMove) {
@@ -641,7 +904,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (g_drag == kDragPan) {
                 g_ox = g_panOx + (pt.x - g_dragStart.x);
                 g_oy = g_panOy + (pt.y - g_dragStart.y);
-                InvalidateRect(hwnd, nullptr, FALSE);
+                InvalidateRect(hwnd, &g_canvasRect, FALSE);
                 return 0;
             }
             const EHit h = HitTest(pt);
@@ -664,6 +927,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 g_work = panelayout::DefaultLayout();
                 g_sel = -1;
                 FitView();
+                SyncEdits();
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
             }
@@ -677,6 +941,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 g_dragStart = pt;
                 g_sel = -1;
                 g_ghostValid = false;
+                SyncEdits();
                 SetCapture(hwnd);
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
@@ -700,6 +965,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 g_dragCorner = h.idx;
                 g_dragStart = pt;
                 g_dragOrig = g_work[g_sel];
+                RECT vr = ViewRect(g_work[g_sel]);
+                MakeDragPreview(g_work[g_sel].type, g_work[g_sel].variant,
+                                vr.right - vr.left, vr.bottom - vr.top, ui::CurrentDayKey());
                 SetCapture(hwnd);
                 return 0;
             }
@@ -709,6 +977,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 g_dragStart = pt;
                 g_dragOrig = g_work[g_sel];
                 g_overList = false;
+                SyncEdits();
                 SetCapture(hwnd);
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
@@ -719,6 +988,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 g_dragStart = pt;
                 g_panOx = g_ox;
                 g_panOy = g_oy;
+                SyncEdits();
                 SetCapture(hwnd);
                 SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
                 InvalidateRect(hwnd, nullptr, FALSE);
@@ -745,6 +1015,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (g_ghostValid && !g_overList && PtInRect(&g_canvasRect, pt)) {
                     g_work.push_back(g_ghost);
                     g_sel = (int)g_work.size() - 1;
+                    SyncEdits();
                 }
             } else if (g_drag == kDragMove) {
                 ReleaseCapture();
@@ -753,12 +1024,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                         g_work.erase(g_work.begin() + g_sel);
                     }
                     g_sel = -1;
+                    SyncEdits();
                 } else if (!PtInRect(&g_canvasRect, pt)) {
                     if (g_sel >= 0 && g_sel < (int)g_work.size()) g_work[g_sel] = g_dragOrig;
                 }
             } else if (g_drag == kDragResize || g_drag == kDragPan) {
                 ReleaseCapture();
             }
+            ClearDragPreview();
             g_drag = kDragNone;
             g_ghostValid = false;
             g_overList = false;
@@ -774,10 +1047,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             const double f = delta > 0 ? 1.1 : 1.0 / 1.1;
             const double lx = LX(pt.x), ly = LY(pt.y);
             g_scale = std::clamp(g_scale * f, 0.01, 4.0);
-            // 保持光标下的布局点在原位置
             g_ox = pt.x - lx * g_scale;
             g_oy = pt.y - ly * g_scale;
-            InvalidateRect(hwnd, nullptr, FALSE);
+            InvalidateRect(hwnd, &g_canvasRect, FALSE);
             return 0;
         }
         case WM_CLOSE:
@@ -785,8 +1057,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             DestroyWindow(g_hwnd);
             return 0;
         case WM_DESTROY:
+            ClearDragPreview();
+            ClearPreviews();
+            cursorheat::SetFrozen(false);
             DestroyFonts(g_fonts);
+            if (g_editBrush) {
+                DeleteObject(g_editBrush);
+                g_editBrush = nullptr;
+            }
             if (g_owner) EnableWindow(g_owner, TRUE);
+            g_edPctX = g_edPctY = nullptr;
             g_hwnd = nullptr;
             return 0;
         default:

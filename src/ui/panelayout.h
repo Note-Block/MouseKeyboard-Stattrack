@@ -13,6 +13,7 @@ enum KeyboardVariant { kKbWithToggle = 0, kKbPlain = 1 };
 enum MouseVariant { kMouseSwitch = 0, kMouseMove = 1, kMouseClick = 2 };
 
 constexpr double kMargin = 18.0;
+constexpr double kFrame = 5.0;   // 每个元素隐形外框 5px，元素之间至少留 10px
 constexpr double kMinScale = 0.10;
 constexpr double kMaxScale = 3.0;
 
@@ -39,6 +40,7 @@ int  VariantCount(int type);                     // 0 表示没有变种
 const wchar_t* VariantName(int type, int variant);
 int  DefaultVariant(int type);
 bool RectOf(const Module& m, Box& out);
+bool FrameOf(const Module& m, Box& out);        // 含 5px 隐形外框
 Box  ContentBox();                               // 所有元素包围盒 + 外边距
 bool AnyOverlap(const std::vector<Module>& items);
 
