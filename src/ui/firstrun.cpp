@@ -2,10 +2,13 @@
 
 #include "app/app.h"
 #include "ui/theme.h"
+#include "ui/appicon.h"
 #include "core/util.h"
 
 #include <dwmapi.h>
 #pragma comment(lib, "dwmapi.lib")
+
+constexpr DWORD kWinStyle = WS_POPUP | WS_THICKFRAME;   // 带边框才有系统阴影
 
 namespace firstrun {
 namespace {
@@ -43,13 +46,15 @@ void Layout() {
     MONITORINFO mi = {sizeof(mi)};
     GetMonitorInfoW(mon, &mi);
     work = mi.rcWork;
-    int x = orc.left + ((orc.right - orc.left) - g_W) / 2;
-    int y = orc.top + ((orc.bottom - orc.top) - g_H) / 2;
+    const SIZE outer = OuterSizeForClient(g_W, g_H, kWinStyle, g_dpi);
+    const int ow = outer.cx, oh = outer.cy;
+    int x = orc.left + ((orc.right - orc.left) - ow) / 2;
+    int y = orc.top + ((orc.bottom - orc.top) - oh) / 2;
     x = std::clamp<int>(x, (int)work.left + 8,
-                        std::max<int>((int)work.left + 8, (int)work.right - g_W - 8));
+                        std::max<int>((int)work.left + 8, (int)work.right - ow - 8));
     y = std::clamp<int>(y, (int)work.top + 8,
-                        std::max<int>((int)work.top + 8, (int)work.bottom - g_H - 8));
-    SetWindowPos(g_hwnd, HWND_TOP, x, y, g_W, g_H, SWP_NOACTIVATE);
+                        std::max<int>((int)work.top + 8, (int)work.bottom - oh - 8));
+    SetWindowPos(g_hwnd, HWND_TOP, x, y, ow, oh, SWP_NOACTIVATE);
 }
 
 void PaintAll(HDC dc) {
@@ -87,6 +92,9 @@ void PaintAll(HDC dc) {
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+        case WM_NCHITTEST:
+            // 只取系统阴影与边框，不允许拖动边框改变大小
+            return HTCLIENT;
         case WM_CREATE: {
             BOOL dark = TRUE;
             DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
@@ -161,7 +169,6 @@ void RegisterClass(HINSTANCE inst) {
     wc.hInstance = inst;
     wc.lpszClassName = L"MKStat_FirstRun";
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.style = CS_DROPSHADOW;
     RegisterClassExW(&wc);
 }
 
@@ -171,10 +178,11 @@ void Show(HWND owner) {
         return;
     }
     g_owner = owner;
-    g_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"MKStat_FirstRun", L"首次运行",
-                             WS_POPUP | WS_BORDER, 0, 0, 620, 430, owner, nullptr,
+    g_hwnd = CreateWindowExW(0, L"MKStat_FirstRun", L"首次运行",
+                             kWinStyle, 0, 0, 620, 430, owner, nullptr,
                              GetModuleHandleW(nullptr), nullptr);
     if (!g_hwnd) return;
+    appicon::ApplyToWindow(g_hwnd);
     Layout();
     ShowWindow(g_hwnd, SW_SHOW);
     SetForegroundWindow(g_hwnd);

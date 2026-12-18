@@ -9,6 +9,7 @@
 #include "ui/rulesui.h"
 #include "store/store.h"
 #include "ui/theme.h"
+#include "ui/appicon.h"
 #include "core/util.h"
 #include "ui/layoutui.h"
 
@@ -694,10 +695,11 @@ void Open(HWND owner) {
         return;
     }
     g_owner = owner;
-    g_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, APP_CLASS_SET, L"设置", kSetStyle,
+    g_hwnd = CreateWindowExW(0, APP_CLASS_SET, L"设置", kSetStyle,
                              CW_USEDEFAULT, CW_USEDEFAULT, S(600), S(1000), owner, nullptr,
                              GetModuleHandleW(nullptr), nullptr);
     if (!g_hwnd) return;
+    appicon::ApplyToWindow(g_hwnd);
 
     RECT orc = {}, wr = {};
     GetWindowRect(owner, &orc);

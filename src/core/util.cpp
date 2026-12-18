@@ -329,3 +329,12 @@ bool IsRectMostlyOnScreen(const RECT& rc, int minW, int minH) {
     EnumDisplayMonitors(nullptr, nullptr, RectHitProc, reinterpret_cast<LPARAM>(&ctx));
     return ctx.ok;
 }
+
+SIZE OuterSizeForClient(int w, int h, DWORD style, int dpi) {
+    RECT rc = {0, 0, w, h};
+    AdjustWindowRectExForDpi(&rc, style, FALSE, 0, dpi);
+    SIZE sz;
+    sz.cx = rc.right - rc.left;
+    sz.cy = rc.bottom - rc.top;
+    return sz;
+}

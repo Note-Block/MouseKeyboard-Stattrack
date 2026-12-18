@@ -34,6 +34,10 @@ void         IniSetInt(const std::wstring& file, const wchar_t* sec, const wchar
 std::wstring IniGetStr(const std::wstring& file, const wchar_t* sec, const wchar_t* key, const wchar_t* def);
 void         IniSetStr(const std::wstring& file, const wchar_t* sec, const wchar_t* key, const std::wstring& val);
 
+// ---------- 窗口 ----------
+// 由客户区尺寸算外框尺寸（用于带 WS_THICKFRAME 阴影边框的窗口）
+SIZE OuterSizeForClient(int w, int h, DWORD style, int dpi);
+
 // ---------- 其它 ----------
 bool   FileExists(const std::wstring& path);
 uint64_t NowMs();

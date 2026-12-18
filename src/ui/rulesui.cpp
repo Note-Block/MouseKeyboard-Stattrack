@@ -3,6 +3,7 @@
 #include "core/rules.h"
 #include "core/util.h"
 #include "ui/theme.h"
+#include "ui/appicon.h"
 
 #include <commdlg.h>
 #include <dwmapi.h>
@@ -471,10 +472,11 @@ void Open(HWND owner) {
         return;
     }
     g_owner = owner;
-    g_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"MKStat_Rules", L"名单",
+    g_hwnd = CreateWindowExW(0, L"MKStat_Rules", L"名单",
                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT,
                              S(900), S(600), owner, nullptr, g_inst, nullptr);
     if (!g_hwnd) return;
+    appicon::ApplyToWindow(g_hwnd);
     RECT orc = {}, wr = {};
     GetWindowRect(owner, &orc);
     GetWindowRect(g_hwnd, &wr);

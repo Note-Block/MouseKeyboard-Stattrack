@@ -166,4 +166,17 @@ HICON Small() {
     return Pick(px);
 }
 
+void ApplyToWindow(HWND hwnd) {
+    if (!hwnd) return;
+    HICON big = Big();
+    HICON small = Small();
+    if (!big || !small) {
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        if (!big) big = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE);
+        if (!small) small = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 16, 16, 0);
+    }
+    if (big) SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)big);
+    if (small) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)small);
+}
+
 } // namespace appicon
